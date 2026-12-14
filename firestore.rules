@@ -436,7 +436,8 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'companyName', 'description', 'requirements', 'sector', 'establishmentType', 'city', 'country', 'lat', 'lng', 'contractType', 'workSchedule', 'experienceLevel', 'salaryMin', 'salaryMax', 'salaryDisplay', 'currency', 'status', 'urgent', 'deadline', 'updatedAt'])
           )
           || (
-            existing().status == 'published'
+            isAuthenticated()
+            && existing().status == 'published'
             && incoming().diff(existing()).affectedKeys().hasOnly(['views'])
             && incoming().views == existing().views + 1
           )

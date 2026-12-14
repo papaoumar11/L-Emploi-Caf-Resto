@@ -1,0 +1,22 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "presence": {
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.hasChildren(['online', 'lastSeen']) && newData.child('online').isBoolean() && newData.child('lastSeen').isNumber()"
+      }
+    },
+    "liveNotifications": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        "$notifId": {
+          ".write": "auth != null && ((auth.uid === $uid && (!newData.exists() || (data.exists() && newData.child('senderId').val() === data.child('senderId').val() && newData.child('title').val() === data.child('title').val() && newData.child('read').isBoolean()))) || (!data.exists() && newData.exists() && newData.child('senderId').val() === auth.uid && newData.child('read').val() === false))",
+          ".validate": "!newData.exists() || (newData.hasChildren(['senderId', 'title', 'type', 'read', 'createdAt']) && newData.child('senderId').isString() && newData.child('title').isString() && newData.child('title').val().length <= 180 && newData.child('type').isString() && newData.child('read').isBoolean() && newData.child('createdAt').isNumber())"
+        }
+      }
+    }
+  }
+}

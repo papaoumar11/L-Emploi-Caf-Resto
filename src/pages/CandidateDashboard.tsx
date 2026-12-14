@@ -88,6 +88,7 @@ export default function CandidateDashboard() {
 
   const [activeTab, setActiveTab] = useState<CandidateTab>('profil');
   const [loadingData, setLoadingData] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [profile, setProfile] = useState<CandidateProfileRecord | null>(null);
   const [displayName, setDisplayName] = useState('');
@@ -133,6 +134,7 @@ export default function CandidateDashboard() {
 
   const loadAllCandidateData = async (uid: string) => {
     setLoadingData(true);
+    setLoadError(null);
     try {
       const [candProf, apps, favs, docs, userAlerts, notifs, msgs, pubJobs] = await Promise.all([
         getCandidateProfile(uid),
@@ -177,7 +179,9 @@ export default function CandidateDashboard() {
         }
       }
     } catch (err) {
-      addToast(err instanceof Error ? err.message : 'Erreur chargement espace candidat.', 'error');
+      const msg = err instanceof Error ? err.message : 'Erreur chargement espace candidat.';
+      setLoadError(msg);
+      addToast(msg, 'error');
     } finally {
       setLoadingData(false);
     }
@@ -205,6 +209,10 @@ export default function CandidateDashboard() {
     e.preventDefault();
     setIsSavingProfile(true);
     try {
+      const preservedCvName = profile?.cvFileName || documents[0]?.name || '';
+      const preservedCvStoragePath =
+        profile?.cvStoragePath || documents.find((d) => d.storagePath)?.storagePath || '';
+
       await Promise.all([
         updateUserRecord(firebaseUser.uid, { displayName, phone, city, country }),
         upsertCandidateProfile(firebaseUser.uid, {
@@ -215,11 +223,14 @@ export default function CandidateDashboard() {
           country,
           experienceYears,
           skills,
-          cvFileName: profile?.cvFileName || documents[0]?.name || '',
+          cvFileName: preservedCvName,
+          cvStoragePath: preservedCvStoragePath,
           cvSummary,
           openToWork,
         }),
       ]);
+      const refreshedCand = await getCandidateProfile(firebaseUser.uid);
+      if (refreshedCand) setProfile(refreshedCand);
       await refreshProfile();
       addToast('Profil mis à jour et enregistré !', 'success');
     } catch (err) {
@@ -428,6 +439,24 @@ export default function CandidateDashboard() {
     return (
       <div className="min-h-screen bg-dark-50 dark:bg-dark-900 pt-28 flex items-center justify-center">
         <Loader2 className="w-8 h-8 animate-spin text-primary-500" />
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-dark-50 dark:bg-dark-900 pt-28 px-4 flex items-center justify-center">
+        <div className="max-w-md w-full bg-white dark:bg-dark-800 rounded-2xl border border-dark-100 dark:border-dark-700 p-8 text-center space-y-4">
+          <AlertCircle className="w-10 h-10 text-red-500 mx-auto" />
+          <h2 className="text-lg font-bold text-dark-900 dark:text-white">Chargement impossible</h2>
+          <p className="text-sm text-dark-600 dark:text-dark-300">{loadError}</p>
+          <button
+            onClick={() => void loadAllCandidateData(firebaseUser.uid)}
+            className="px-5 py-2.5 bg-primary-500 hover:bg-primary-600 text-white rounded-md font-semibold text-sm cursor-pointer"
+          >
+            Réessayer
+          </button>
+        </div>
       </div>
     );
   }
@@ -1130,7 +1159,7 @@ export default function CandidateDashboard() {
                           {!n.read && (
                             <button
                               onClick={async () => {
-                                await markNotificationRead(n.id);
+                                await markNotificationRead(n.id, firebaseUser.uid);
                                 setNotifications(notifications.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
                                 await refreshNotificationsCount();
                               }}

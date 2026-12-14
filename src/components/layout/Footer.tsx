@@ -35,8 +35,9 @@ export default function Footer() {
             <h3 className="text-white font-semibold text-lg mb-5">Candidats</h3>
             <ul className="space-y-3 text-sm">
               <li><Link to="/jobs" className="hover:text-primary-500 transition-colors">Rechercher une offre</Link></li>
-              <li><Link to="/create-profile" className="hover:text-primary-500 transition-colors">Créer mon profil & CV</Link></li>
-              <li><Link to="/candidates" className="hover:text-primary-500 transition-colors">Espace Candidat & Alertes</Link></li>
+              <li><Link to="/categories" className="hover:text-primary-500 transition-colors">Catégories & Métiers</Link></li>
+              <li><Link to="/register" className="hover:text-primary-500 transition-colors">Créer mon profil & CV</Link></li>
+              <li><Link to="/dashboard/candidate" className="hover:text-primary-500 transition-colors">Espace Candidat & Alertes</Link></li>
               <li><Link to="/login" className="hover:text-primary-500 transition-colors">Connexion</Link></li>
             </ul>
           </div>

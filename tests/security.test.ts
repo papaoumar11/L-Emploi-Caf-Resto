@@ -127,21 +127,27 @@ async function main() {
     assert.equal(computeServerIsAdmin({ admin: true }), true);
   });
 
-  console.log('\n=== 2. AUDIT STATIQUE DES RÈGLES FIRESTORE & STORAGE (5 PERSONAS) ===');
+  console.log('\n=== 2. AUDIT STATIQUE DES RÈGLES FIRESTORE, STORAGE, RTDB & SERVICES ===');
 
   const firestoreRules = fs.readFileSync(path.resolve('firestore.rules'), 'utf8');
   const storageRules = fs.readFileSync(path.resolve('storage.rules'), 'utf8');
+  const databaseRulesRaw = fs.readFileSync(path.resolve('database.rules.json'), 'utf8');
 
-  await runTest('Vérification des clauses d’isolation dans firestore.rules (24 scénarios)', () => {
+  await runTest('Vérification des clauses d’isolation dans firestore.rules (24 scénarios + vues authentifiées)', () => {
     assert.ok(firestoreRules.includes('allow read, write: if false;'));
     assert.ok(firestoreRules.includes('match /admins/{adminId}') && firestoreRules.includes('allow write: if false;'));
     assert.ok(firestoreRules.includes('allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());'));
     assert.ok(firestoreRules.includes('allow list: if isAdmin();'));
-    assert.ok(firestoreRules.includes("incoming().role == existing().role"));
+    assert.ok(firestoreRules.includes('incoming().role == existing().role'));
     assert.ok(firestoreRules.includes('allow get: if isValidId(userId) && (isOwner(userId) || isRecruiter() || isAdmin());'));
     assert.ok(firestoreRules.includes('allow list: if isRecruiter() || isAdmin();'));
     assert.ok(firestoreRules.includes('isRecruiter() || isAdmin()'));
     assert.ok(firestoreRules.includes("!(existing().status in ['Acceptée', 'Refusée'])"));
+    assert.ok(
+      firestoreRules.includes(
+        "isAuthenticated()\n            && existing().status == 'published'\n            && incoming().diff(existing()).affectedKeys().hasOnly(['views'])"
+      )
+    );
     assert.equal(MULTI_PERSONA_SECURITY_SCENARIOS.length, 24);
   });
 
@@ -151,6 +157,39 @@ async function main() {
     assert.ok(storageRules.includes('match /application-cvs/{recruiterId}/{candidateId}/{fileName}'));
     assert.ok(storageRules.includes('5 * 1024 * 1024'));
     assert.ok(storageRules.includes('email_verified == true'));
+  });
+
+  await runTest('Vérification JSON & isolation dans database.rules.json (RTDB présence & liveNotifications)', () => {
+    const parsed = JSON.parse(databaseRulesRaw) as {
+      rules: {
+        '.read': boolean;
+        '.write': boolean;
+        presence: { $uid: { '.read': string; '.write': string; '.validate': string } };
+        liveNotifications: { $uid: { '.read': string; $notifId: { '.write': string; '.validate': string } } };
+      };
+    };
+    assert.equal(parsed.rules['.read'], false);
+    assert.equal(parsed.rules['.write'], false);
+    assert.equal(parsed.rules.presence.$uid['.read'], 'auth != null');
+    assert.equal(parsed.rules.presence.$uid['.write'], 'auth != null && auth.uid === $uid');
+    assert.equal(parsed.rules.liveNotifications.$uid['.read'], 'auth != null && auth.uid === $uid');
+    assert.ok(parsed.rules.liveNotifications.$uid.$notifId['.write'].includes("newData.child('senderId').val() === auth.uid"));
+  });
+
+  await runTest('Intégrité des services modulaires & absence de secrets serveur côté frontend', () => {
+    const firebaseSrc = fs.readFileSync(path.resolve('src/lib/firebase.ts'), 'utf8');
+    const appSvcSrc = fs.readFileSync(path.resolve('src/services/applicationService.ts'), 'utf8');
+    const userSvcSrc = fs.readFileSync(path.resolve('src/services/userService.ts'), 'utf8');
+    const notifSvcSrc = fs.readFileSync(path.resolve('src/services/notificationService.ts'), 'utf8');
+
+    assert.ok(!/STRIPE_|RESEND_|GEMINI_API_KEY|ADMIN_EMAILS/.test(firebaseSrc));
+    assert.ok(firebaseSrc.includes('VITE_FIREBASE_DATABASE_URL'));
+    assert.ok(firebaseSrc.includes('browserLocalPersistence'));
+    assert.ok(appSvcSrc.includes('updateDoc(doc(db, \'applications\', app.id)'));
+    assert.ok(appSvcSrc.includes('Vous avez déjà postulé'));
+    assert.ok(userSvcSrc.includes("where('openToWork', '==', true)"));
+    assert.ok(userSvcSrc.includes('data.cvStoragePath ?? existing?.cvStoragePath'));
+    assert.ok(notifSvcSrc.includes('onDisconnect(userPresenceRef)'));
   });
 
   console.log('\n=== 3. TESTS HTTP EN DIRECT SUR LES ENDPOINTS BACKEND ===');

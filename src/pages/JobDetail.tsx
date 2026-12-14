@@ -33,11 +33,12 @@ import {
 } from '../services/firestoreService';
 import { apiPostAuthed } from '../services/apiClient';
 import { validateAndUploadCvDocument } from '../services/storageService';
+import { isValidRouteId } from '../utils/urlValidation';
 
 export default function JobDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { firebaseUser, userProfile, getIdToken } = useAuth();
+  const { firebaseUser, userProfile, isAdmin, getIdToken } = useAuth();
   const { addToast } = useToast();
 
   const [job, setJob] = useState<JobRecord | null>(null);
@@ -55,7 +56,13 @@ export default function JobDetail() {
   const [isGeneratingAI, setIsGeneratingAI] = useState(false);
 
   useEffect(() => {
-    if (!id) return;
+    if (!isValidRouteId(id)) {
+      setJob(null);
+      setNotFound(true);
+      setLoading(false);
+      return;
+    }
+
     let active = true;
     setLoading(true);
     setNotFound(false);
@@ -63,14 +70,20 @@ export default function JobDetail() {
     getJobById(id)
       .then((res) => {
         if (!active) return;
-        if (!res) {
+        const canViewUnpublished =
+          res && (res.status === 'published' || isAdmin || (firebaseUser && res.recruiterId === firebaseUser.uid));
+        if (!res || !canViewUnpublished) {
+          setJob(null);
           setNotFound(true);
         } else {
           setJob(res);
         }
       })
       .catch(() => {
-        if (active) setNotFound(true);
+        if (active) {
+          setJob(null);
+          setNotFound(true);
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -79,7 +92,7 @@ export default function JobDetail() {
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [id, firebaseUser?.uid, isAdmin]);
 
   useEffect(() => {
     if (!job || !firebaseUser) return;
@@ -255,14 +268,23 @@ export default function JobDetail() {
         <div className="max-w-lg mx-auto bg-white dark:bg-dark-800 rounded-2xl p-8 border border-dark-100 dark:border-dark-700 text-center">
           <h1 className="text-2xl font-bold text-dark-900 dark:text-white mb-2">Offre introuvable</h1>
           <p className="text-sm text-dark-600 dark:text-dark-300 mb-6">
-            Cette offre d'emploi n'est plus disponible ou a été dépubliée par le recruteur.
+            Cette offre d'emploi n'est plus disponible, a été dépubliée ou l'identifiant est invalide.
           </p>
-          <Link
-            to="/jobs"
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary-500 text-white rounded-md font-semibold text-sm"
-          >
-            <ArrowLeft className="w-4 h-4" /> Retour aux offres
-          </Link>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => navigate(-1)}
+              className="px-5 py-2.5 border border-dark-200 dark:border-dark-700 rounded-md font-semibold text-sm text-dark-700 dark:text-dark-200 hover:bg-dark-50 dark:hover:bg-dark-700 cursor-pointer"
+            >
+              Page précédente
+            </button>
+            <Link
+              to="/jobs"
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary-500 text-white rounded-md font-semibold text-sm hover:bg-primary-600"
+            >
+              <ArrowLeft className="w-4 h-4" /> Voir toutes les offres
+            </Link>
+          </div>
         </div>
       </div>
     );

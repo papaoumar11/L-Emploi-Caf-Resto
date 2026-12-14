@@ -4,6 +4,7 @@ import { Mail, ArrowLeft, CheckCircle2, Loader2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { usePageSEO } from '../hooks/usePageSEO';
+import { formatFirebaseAuthErrorFr } from '../services/authService';
 
 export default function ForgotPassword() {
   usePageSEO({
@@ -26,7 +27,7 @@ export default function ForgotPassword() {
       setSent(true);
       addToast('Email de réinitialisation envoyé !', 'success');
     } catch (err) {
-      addToast(err instanceof Error ? err.message : "Impossible d'envoyer l'email.", 'error');
+      addToast(formatFirebaseAuthErrorFr(err), 'error');
     } finally {
       setIsSending(false);
     }

@@ -1,5 +1,5 @@
-import { Suspense, lazy } from 'react';
-import { Routes, Route, BrowserRouter } from 'react-router-dom';
+import { Suspense, lazy, useEffect } from 'react';
+import { Routes, Route, BrowserRouter, useLocation, useNavigationType } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import Navbar from './components/layout/Navbar';
 import Footer from './components/layout/Footer';
@@ -11,6 +11,7 @@ import Home from './pages/Home';
 
 const Jobs = lazy(() => import('./pages/Jobs'));
 const JobDetail = lazy(() => import('./pages/JobDetail'));
+const Categories = lazy(() => import('./pages/Categories'));
 const CandidateDashboard = lazy(() => import('./pages/CandidateDashboard'));
 const RecruiterDashboard = lazy(() => import('./pages/RecruiterDashboard'));
 const CompanyProfile = lazy(() => import('./pages/CompanyProfile'));
@@ -36,9 +37,23 @@ function PageLoader() {
   );
 }
 
+function ScrollManager() {
+  const { pathname, search } = useLocation();
+  const navigationType = useNavigationType();
+
+  useEffect(() => {
+    if (navigationType !== 'POP') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [pathname, search, navigationType]);
+
+  return null;
+}
+
 function AppContent() {
   return (
     <div className="flex flex-col min-h-screen">
+      <ScrollManager />
       <Navbar />
       <main className="flex-grow">
         <Suspense fallback={<PageLoader />}>
@@ -46,6 +61,9 @@ function AppContent() {
             <Route path="/" element={<Home />} />
             <Route path="/jobs" element={<Jobs />} />
             <Route path="/jobs/:id" element={<JobDetail />} />
+            <Route path="/categories" element={<Categories />} />
+
+            {/* Espaces privés Candidat */}
             <Route
               path="/candidates"
               element={
@@ -55,6 +73,16 @@ function AppContent() {
               }
             />
             <Route
+              path="/dashboard/candidate"
+              element={
+                <ProtectedRoute requiredRole="candidate">
+                  <CandidateDashboard />
+                </ProtectedRoute>
+              }
+            />
+
+            {/* Espaces privés Recruteur */}
+            <Route
               path="/companies"
               element={
                 <ProtectedRoute requiredRole="recruiter">
@@ -63,6 +91,16 @@ function AppContent() {
               }
             />
             <Route
+              path="/dashboard/recruiter"
+              element={
+                <ProtectedRoute requiredRole="recruiter">
+                  <RecruiterDashboard />
+                </ProtectedRoute>
+              }
+            />
+
+            {/* Administration */}
+            <Route
               path="/admin"
               element={
                 <ProtectedRoute requireAdmin>
@@ -70,13 +108,34 @@ function AppContent() {
                 </ProtectedRoute>
               }
             />
+
+            {/* Profils publics & privés */}
             <Route path="/company-profile" element={<CompanyProfile />} />
             <Route path="/company-profile/:id" element={<CompanyProfile />} />
-            <Route path="/candidate-profile" element={<CandidateProfile />} />
-            <Route path="/candidate-profile/:id" element={<CandidateProfile />} />
+            <Route
+              path="/candidate-profile"
+              element={
+                <ProtectedRoute>
+                  <CandidateProfile />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/candidate-profile/:id"
+              element={
+                <ProtectedRoute>
+                  <CandidateProfile />
+                </ProtectedRoute>
+              }
+            />
+
+            {/* Authentification & Inscription */}
             <Route path="/create-profile" element={<CreateProfile />} />
+            <Route path="/register" element={<CreateProfile />} />
             <Route path="/login" element={<Login />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
+
+            {/* Pages informatives & légales */}
             <Route path="/about" element={<AboutPage />} />
             <Route path="/contact" element={<ContactPage />} />
             <Route path="/pricing" element={<PricingPage />} />
@@ -84,6 +143,9 @@ function AppContent() {
             <Route path="/privacy" element={<PrivacyPage />} />
             <Route path="/cookies" element={<CookiesPage />} />
             <Route path="/faq" element={<FAQPage />} />
+
+            {/* Page 404 explicite et fallback */}
+            <Route path="/404" element={<NotFoundPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </Suspense>

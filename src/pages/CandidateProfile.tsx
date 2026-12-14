@@ -17,6 +17,7 @@ import {
   createReview,
   formatRelativeDateFr,
 } from '../services/firestoreService';
+import { isValidRouteId } from '../utils/urlValidation';
 
 export default function CandidateProfile() {
   const { id } = useParams<{ id: string }>();
@@ -40,6 +41,11 @@ export default function CandidateProfile() {
 
   useEffect(() => {
     if (!firebaseUser) {
+      setLoading(false);
+      return;
+    }
+    if (id !== undefined && !isValidRouteId(id)) {
+      setCandidate(null);
       setLoading(false);
       return;
     }

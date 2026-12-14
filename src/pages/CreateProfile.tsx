@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { Upload, Sparkles, Briefcase, MapPin, User, Mail, Lock, FileText, CheckCircle2, Loader2, Building2, Chrome } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -22,7 +22,7 @@ export default function CreateProfile() {
   });
 
   const navigate = useNavigate();
-  const { registerWithEmail, signInWithGoogle, getIdToken } = useAuth();
+  const { firebaseUser, userProfile, isAdmin, loading, registerWithEmail, signInWithGoogle, getIdToken } = useAuth();
   const { addToast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -30,6 +30,19 @@ export default function CreateProfile() {
   const [isDragOver, setIsDragOver] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!loading && !isSubmitting && firebaseUser && userProfile) {
+      navigate(
+        isAdmin
+          ? '/admin'
+          : userProfile.role === 'recruiter'
+          ? '/dashboard/recruiter'
+          : '/dashboard/candidate',
+        { replace: true }
+      );
+    }
+  }, [loading, isSubmitting, firebaseUser, userProfile, isAdmin, navigate]);
 
   const [formData, setFormData] = useState({
     firstName: '',
@@ -85,7 +98,7 @@ export default function CreateProfile() {
     setIsSubmitting(true);
     try {
       const user = await signInWithGoogle(role);
-      if (role === 'candidate') {
+      if (user.role === 'candidate') {
         await upsertCandidateProfile(user.uid, {
           displayName: user.displayName,
           jobTitle: formData.job || 'Professionnel Café & Resto',
@@ -94,7 +107,7 @@ export default function CreateProfile() {
           skills: [],
           openToWork: true,
         });
-        navigate('/candidates');
+        navigate('/dashboard/candidate', { replace: true });
       } else {
         await upsertCompany(user.uid, {
           name: formData.companyName.trim() || `${user.displayName} Établissement`,
@@ -102,9 +115,9 @@ export default function CreateProfile() {
           city: formData.city || 'Casablanca',
           country: formData.country || 'Maroc',
         });
-        navigate('/companies');
+        navigate('/dashboard/recruiter', { replace: true });
       }
-      addToast('Compte créé avec Google !', 'success');
+      addToast('Compte connecté avec Google !', 'success');
     } catch (err) {
       addToast(err instanceof Error ? err.message : "Échec de l'inscription Google.", 'error');
     } finally {

@@ -19,6 +19,7 @@ import {
   toggleFollowCompany,
   formatRelativeDateFr,
 } from '../services/firestoreService';
+import { isValidRouteId } from '../utils/urlValidation';
 
 export default function CompanyProfile() {
   const { id } = useParams<{ id: string }>();
@@ -34,6 +35,12 @@ export default function CompanyProfile() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (id !== undefined && !isValidRouteId(id)) {
+      setCompany(null);
+      setLoading(false);
+      return;
+    }
+
     let active = true;
     const load = async () => {
       setLoading(true);

@@ -34,23 +34,27 @@ export default function Navbar() {
   };
 
   const navLinks = [
-    { name: 'Accueil', path: '/' },
-    { name: "Offres d'emploi", path: '/jobs' },
-    { name: 'Tarifs', path: '/pricing' },
+    { name: 'Accueil', path: '/', matchPaths: ['/'] },
+    { name: "Offres d'emploi", path: '/jobs', matchPaths: ['/jobs'] },
+    { name: 'Catégories', path: '/categories', matchPaths: ['/categories'] },
+    { name: 'Tarifs', path: '/pricing', matchPaths: ['/pricing'] },
     ...(!firebaseUser || isAdmin || userProfile?.role === 'candidate'
-      ? [{ name: 'Candidats', path: '/candidates' }]
+      ? [{ name: 'Candidats', path: '/candidates', matchPaths: ['/candidates', '/dashboard/candidate'] }]
       : []),
     ...(!firebaseUser || isAdmin || userProfile?.role === 'recruiter'
-      ? [{ name: 'Entreprises', path: '/companies' }]
+      ? [{ name: 'Entreprises', path: '/companies', matchPaths: ['/companies', '/dashboard/recruiter'] }]
       : []),
-    ...(firebaseUser && isAdmin ? [{ name: 'Admin', path: '/admin' }] : []),
+    ...(firebaseUser && isAdmin ? [{ name: 'Admin', path: '/admin', matchPaths: ['/admin'] }] : []),
   ];
+
+  const isNavLinkActive = (matchPaths: string[]) =>
+    matchPaths.some((p) => (p === '/' ? location.pathname === '/' : location.pathname.startsWith(p)));
 
   const dashboardPath = isAdmin
     ? '/admin'
     : userProfile?.role === 'recruiter'
-    ? '/companies'
-    : '/candidates';
+    ? '/dashboard/recruiter'
+    : '/dashboard/candidate';
 
   return (
     <header className="fixed top-0 w-full z-50 bg-dark-900/95 backdrop-blur-md text-white h-[70px] flex items-center shadow-md dark:border-b dark:border-white/10">
@@ -65,13 +69,13 @@ export default function Navbar() {
             </span>
           </Link>
 
-          <nav className="hidden md:flex items-center gap-7">
+          <nav className="hidden lg:flex items-center gap-6">
             {navLinks.map((link) => (
               <Link
                 key={link.path}
                 to={link.path}
-                className={`text-sm font-medium transition-colors hover:text-primary-500 ${
-                  location.pathname === link.path ? 'text-primary-500' : 'text-white/90'
+                className={`text-sm font-medium transition-colors hover:text-primary-500 whitespace-nowrap ${
+                  isNavLinkActive(link.matchPaths) ? 'text-primary-500' : 'text-white/90'
                 }`}
               >
                 {link.name}
@@ -79,7 +83,7 @@ export default function Navbar() {
             ))}
           </nav>
 
-          <div className="hidden md:flex items-center gap-3">
+          <div className="hidden lg:flex items-center gap-3">
             <button
               onClick={() => setIsDarkMode(!isDarkMode)}
               className="p-2 text-white/90 hover:text-white hover:bg-white/10 rounded-full transition-colors cursor-pointer"
@@ -125,13 +129,13 @@ export default function Navbar() {
               <>
                 <Link
                   to="/login"
-                  className="text-sm font-semibold border border-white/20 hover:bg-white/10 text-white px-4 py-2 rounded-md transition-all"
+                  className="text-sm font-semibold border border-white/20 hover:bg-white/10 text-white px-4 py-2 rounded-md transition-all whitespace-nowrap"
                 >
                   Connexion
                 </Link>
                 <Link
                   to="/companies"
-                  className="text-sm font-semibold bg-primary-500 text-white px-4 py-2 rounded-md hover:bg-primary-600 transition-all"
+                  className="text-sm font-semibold bg-primary-500 text-white px-4 py-2 rounded-md hover:bg-primary-600 transition-all whitespace-nowrap"
                 >
                   Publier une offre
                 </Link>
@@ -140,7 +144,7 @@ export default function Navbar() {
           </div>
 
           <button
-            className="md:hidden p-2 text-white cursor-pointer"
+            className="lg:hidden p-2 text-white cursor-pointer"
             onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
             aria-label={isMobileMenuOpen ? 'Fermer le menu' : 'Ouvrir le menu'}
           >
@@ -155,7 +159,7 @@ export default function Navbar() {
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
-            className="md:hidden absolute top-[70px] left-0 right-0 bg-white dark:bg-dark-900 border-t border-dark-100 dark:border-dark-800 shadow-xl z-50"
+            className="lg:hidden absolute top-[70px] left-0 right-0 bg-white dark:bg-dark-900 border-t border-dark-100 dark:border-dark-800 shadow-xl z-50"
           >
             <div className="px-4 py-6 flex flex-col gap-3">
               {navLinks.map((link) => (
@@ -163,7 +167,7 @@ export default function Navbar() {
                   key={link.path}
                   to={link.path}
                   className={`text-base font-medium py-2 px-3 rounded-lg ${
-                    location.pathname === link.path
+                    isNavLinkActive(link.matchPaths)
                       ? 'bg-primary-50 dark:bg-primary-900/20 text-primary-600 dark:text-primary-400'
                       : 'text-dark-900 dark:text-white'
                   }`}

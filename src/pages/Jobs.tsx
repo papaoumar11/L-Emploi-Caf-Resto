@@ -42,6 +42,7 @@ import {
   calculateDistanceKm,
   resolveCityCoordinates,
 } from '../data/moroccoLocations';
+import { sanitizeSearchParam, parsePositiveInt } from '../utils/urlValidation';
 import { motion, animate, useMotionValue, useTransform } from 'framer-motion';
 
 function AnimatedCounter({ value }: { value: number }) {
@@ -73,6 +74,7 @@ export default function Jobs() {
 
   const [jobs, setJobs] = useState<JobRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isAlertModalOpen, setIsAlertModalOpen] = useState(false);
@@ -81,35 +83,45 @@ export default function Jobs() {
   const [hoveredJobId, setHoveredJobId] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState('Les plus récentes');
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
-  const [currentPage, setCurrentPage] = useState(1);
+  const [currentPage, setCurrentPage] = useState(() => parsePositiveInt(searchParams.get('page'), 1, 100));
 
-  const [searchQuery, setSearchQuery] = useState(searchParams.get('q') || '');
-  const [selectedEstablishment, setSelectedEstablishment] = useState(searchParams.get('type') || '');
-  const [selectedSector, setSelectedSector] = useState(searchParams.get('sector') || '');
-  const [searchCity, setSearchCity] = useState(searchParams.get('city') || '');
-  const [selectedCountry, setSelectedCountry] = useState(searchParams.get('country') || '');
+  const [searchQuery, setSearchQuery] = useState(() => sanitizeSearchParam(searchParams.get('q')));
+  const [selectedEstablishment, setSelectedEstablishment] = useState(() => sanitizeSearchParam(searchParams.get('type')));
+  const [selectedSector, setSelectedSector] = useState(() => sanitizeSearchParam(searchParams.get('sector')));
+  const [searchCity, setSearchCity] = useState(() => sanitizeSearchParam(searchParams.get('city')));
+  const [selectedCountry, setSelectedCountry] = useState(() => sanitizeSearchParam(searchParams.get('country')));
   const [selectedDateRange, setSelectedDateRange] = useState('Toutes');
   const [selectedContracts, setSelectedContracts] = useState<string[]>([]);
   const [selectedExperiences, setSelectedExperiences] = useState<string[]>([]);
   const [selectedSalaries, setSelectedSalaries] = useState<string[]>([]);
 
   useEffect(() => {
-    let active = true;
+    setSearchQuery(sanitizeSearchParam(searchParams.get('q')));
+    setSelectedEstablishment(sanitizeSearchParam(searchParams.get('type')));
+    setSelectedSector(sanitizeSearchParam(searchParams.get('sector')));
+    setSearchCity(sanitizeSearchParam(searchParams.get('city')));
+    setSelectedCountry(sanitizeSearchParam(searchParams.get('country')));
+    setCurrentPage(parsePositiveInt(searchParams.get('page'), 1, 100));
+  }, [searchParams]);
+
+  const fetchPublishedJobs = React.useCallback(async () => {
     setIsLoading(true);
-    listPublishedJobs(100)
-      .then((res) => {
-        if (active) setJobs(res);
-      })
-      .catch((err) => {
-        addToast(err instanceof Error ? err.message : 'Erreur lors du chargement des offres.', 'error');
-      })
-      .finally(() => {
-        if (active) setIsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+    setLoadError(null);
+    try {
+      const res = await listPublishedJobs(100);
+      setJobs(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erreur lors du chargement des offres.';
+      setLoadError(msg);
+      addToast(msg, 'error');
+    } finally {
+      setIsLoading(false);
+    }
   }, [addToast]);
+
+  useEffect(() => {
+    void fetchPublishedJobs();
+  }, [fetchPublishedJobs]);
 
   useEffect(() => {
     if (!firebaseUser) {
@@ -562,6 +574,18 @@ export default function Jobs() {
             <div className="bg-white dark:bg-dark-800 rounded-xl p-12 border border-dark-100 dark:border-dark-700 flex flex-col items-center gap-3">
               <Loader2 className="w-8 h-8 animate-spin text-primary-500" />
               <p className="text-sm text-dark-500 dark:text-dark-400">Chargement des offres d'emploi...</p>
+            </div>
+          ) : loadError ? (
+            <div className="bg-white dark:bg-dark-800 rounded-xl p-12 border border-red-200 dark:border-red-900/40 text-center">
+              <Briefcase className="w-10 h-10 text-red-400 mx-auto mb-3" />
+              <h3 className="text-lg font-bold text-dark-900 dark:text-white mb-2">Impossible de charger les offres</h3>
+              <p className="text-sm text-dark-500 dark:text-dark-400 mb-5">{loadError}</p>
+              <button
+                onClick={() => void fetchPublishedJobs()}
+                className="px-5 py-2.5 bg-primary-500 hover:bg-primary-600 text-white rounded-md font-semibold text-sm cursor-pointer"
+              >
+                Réessayer
+              </button>
             </div>
           ) : filteredJobs.length === 0 ? (
             <div className="bg-white dark:bg-dark-800 rounded-xl p-12 border border-dark-100 dark:border-dark-700 text-center">

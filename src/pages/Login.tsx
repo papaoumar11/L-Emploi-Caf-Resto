@@ -1,28 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Mail, Lock, Loader2, LogIn, Chrome } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { usePageSEO } from '../hooks/usePageSEO';
-import { UserRole } from '../services/firestoreService';
-
-function formatAuthError(err: unknown): string {
-  const code = (err as { code?: string })?.code || '';
-  switch (code) {
-    case 'auth/invalid-credential':
-    case 'auth/wrong-password':
-    case 'auth/user-not-found':
-      return 'Email ou mot de passe incorrect.';
-    case 'auth/too-many-requests':
-      return 'Trop de tentatives. Veuillez réessayer dans quelques minutes.';
-    case 'auth/operation-not-allowed':
-      return "La connexion par email/mot de passe doit être activée dans Firebase Console (Authentication > Sign-in method), ou utilisez Google.";
-    case 'auth/popup-closed-by-user':
-      return 'Fenêtre de connexion Google fermée avant la fin.';
-    default:
-      return err instanceof Error ? err.message : 'Erreur de connexion.';
-  }
-}
+import { UserRole } from '../services/sharedTypes';
+import { formatFirebaseAuthErrorFr } from '../services/authService';
 
 export default function Login() {
   usePageSEO({
@@ -31,7 +14,7 @@ export default function Login() {
     noIndex: true,
   });
 
-  const { loginWithEmail, signInWithGoogle } = useAuth();
+  const { firebaseUser, userProfile, isAdmin: isCurrentAdmin, loading, loginWithEmail, signInWithGoogle } = useAuth();
   const { addToast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -43,16 +26,37 @@ export default function Login() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  useEffect(() => {
+    if (!loading && !isSubmitting && firebaseUser && userProfile) {
+      const target =
+        fromPath ||
+        (isCurrentAdmin
+          ? '/admin'
+          : userProfile.role === 'recruiter'
+          ? '/dashboard/recruiter'
+          : '/dashboard/candidate');
+      navigate(target, { replace: true });
+    }
+  }, [loading, isSubmitting, firebaseUser, userProfile, isCurrentAdmin, fromPath, navigate]);
+
   const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     setIsSubmitting(true);
     try {
-      await loginWithEmail(email, password);
+      const { profile, isAdmin } = await loginWithEmail(email, password);
       addToast('Connexion réussie !', 'success');
-      navigate(fromPath || (preferredRole === 'recruiter' ? '/companies' : '/candidates'));
+      if (fromPath) {
+        navigate(fromPath, { replace: true });
+      } else if (isAdmin) {
+        navigate('/admin', { replace: true });
+      } else {
+        navigate(profile?.role === 'recruiter' ? '/dashboard/recruiter' : '/dashboard/candidate', {
+          replace: true,
+        });
+      }
     } catch (err) {
-      const msg = formatAuthError(err);
+      const msg = formatFirebaseAuthErrorFr(err);
       setErrorMsg(msg);
       addToast(msg, 'error');
     } finally {
@@ -66,9 +70,12 @@ export default function Login() {
     try {
       const profile = await signInWithGoogle(preferredRole);
       addToast(`Bienvenue ${profile.displayName} !`, 'success');
-      navigate(fromPath || (profile.role === 'recruiter' ? '/companies' : '/candidates'));
+      navigate(
+        fromPath || (profile.role === 'recruiter' ? '/dashboard/recruiter' : '/dashboard/candidate'),
+        { replace: true }
+      );
     } catch (err) {
-      const msg = formatAuthError(err);
+      const msg = formatFirebaseAuthErrorFr(err);
       setErrorMsg(msg);
       addToast(msg, 'error');
     } finally {

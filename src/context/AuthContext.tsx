@@ -1,35 +1,40 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef, ReactNode } from 'react';
+import { User, onAuthStateChanged } from 'firebase/auth';
+import { auth, authPersistenceReady, formatFirebaseErrorFr } from '../lib/firebase';
+import { UserProfileRecord, UserRole } from '../services/sharedTypes';
+import { ensureUserRecord, getUserRecord } from '../services/userService';
 import {
-  User,
-  onAuthStateChanged,
-  signInWithPopup,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  sendPasswordResetEmail,
-  sendEmailVerification,
-  signOut,
-  updateProfile,
-} from 'firebase/auth';
-import { auth, googleProvider } from '../lib/firebase';
+  loginWithEmailService,
+  registerWithEmailService,
+  loginWithGoogleService,
+  resetPasswordService,
+  resendVerificationEmailService,
+  logoutService,
+  fetchServerVerifiedSession,
+} from '../services/authService';
 import {
-  UserProfileRecord,
-  UserRole,
-  getUserRecord,
-  ensureUserRecord,
   listUserNotifications,
-} from '../services/firestoreService';
-import { apiGetAuthed } from '../services/apiClient';
+  subscribeToLiveNotifications,
+  syncUserPresence,
+} from '../services/notificationService';
+
+interface LoginResult {
+  user: User;
+  profile: UserProfileRecord | null;
+  isAdmin: boolean;
+}
 
 interface AuthContextType {
   firebaseUser: User | null;
   userProfile: UserProfileRecord | null;
   isAdmin: boolean;
   loading: boolean;
+  authError: string | null;
   unreadNotificationsCount: number;
   refreshProfile: () => Promise<void>;
   refreshNotificationsCount: () => Promise<void>;
   signInWithGoogle: (preferredRole?: UserRole) => Promise<UserProfileRecord>;
-  loginWithEmail: (email: string, password: string) => Promise<void>;
+  loginWithEmail: (email: string, password: string) => Promise<LoginResult>;
   registerWithEmail: (params: {
     email: string;
     password: string;
@@ -52,57 +57,103 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [userProfile, setUserProfile] = useState<UserProfileRecord | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
   const pendingRoleRef = useRef<UserRole | null>(null);
 
-  const loadProfileAndCounts = useCallback(async (user: User | null) => {
+  const loadProfileAndSession = useCallback(async (user: User | null) => {
     if (!user) {
       setUserProfile(null);
       setIsAdmin(false);
       setUnreadNotificationsCount(0);
-      return;
+      setAuthError(null);
+      return { profile: null, isAdmin: false };
     }
+
+    setAuthError(null);
+    let loadedProfile: UserProfileRecord | null = null;
+    let loadedAdmin = false;
+
     try {
-      let profile = await getUserRecord(user.uid);
-      if (!profile) {
+      loadedProfile = await getUserRecord(user.uid);
+      if (!loadedProfile) {
         const assignedRole = pendingRoleRef.current || 'candidate';
-        profile = await ensureUserRecord({
+        loadedProfile = await ensureUserRecord({
           uid: user.uid,
           email: user.email || '',
           displayName: user.displayName || user.email?.split('@')[0] || 'Utilisateur',
           role: assignedRole,
         });
       }
-      setUserProfile(profile);
+      setUserProfile(loadedProfile);
 
       // Le statut administrateur provient uniquement du serveur après vérification du jeton Firebase
       try {
-        const token = await user.getIdToken();
-        const session = await apiGetAuthed<{ isAdmin?: boolean }>('/api/auth/session', token);
-        setIsAdmin(Boolean(session.isAdmin));
+        const session = await fetchServerVerifiedSession(user);
+        loadedAdmin = Boolean(session.isAdmin);
+        setIsAdmin(loadedAdmin);
       } catch {
         setIsAdmin(false);
       }
-
-      const notifs = await listUserNotifications(user.uid);
-      setUnreadNotificationsCount(notifs.filter((n) => !n.read).length);
     } catch (err) {
+      setAuthError(formatFirebaseErrorFr(err));
       console.error('Failed loading user profile:', err);
     }
+
+    return { profile: loadedProfile, isAdmin: loadedAdmin };
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      await loadProfileAndCounts(user);
-      setLoading(false);
+    let active = true;
+    let unsubscribeAuth: (() => void) | null = null;
+
+    void authPersistenceReady.then(() => {
+      if (!active) return;
+      unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
+        if (!active) return;
+        setFirebaseUser(user);
+        try {
+          await loadProfileAndSession(user);
+        } finally {
+          if (active) setLoading(false);
+        }
+      });
     });
-    return () => unsubscribe();
-  }, [loadProfileAndCounts]);
+
+    return () => {
+      active = false;
+      if (unsubscribeAuth) unsubscribeAuth();
+    };
+  }, [loadProfileAndSession]);
+
+  // Abonnement temps réel aux notifications (Firestore + RTDB) et présence RTDB
+  useEffect(() => {
+    if (!firebaseUser) {
+      setUnreadNotificationsCount(0);
+      return;
+    }
+
+    const unsubNotifs = subscribeToLiveNotifications(
+      firebaseUser.uid,
+      (_notifs, unreadCount) => {
+        setUnreadNotificationsCount(unreadCount);
+      },
+      () => {
+        // Ne pas bloquer l'UI si un écouteur subit une coupure réseau passagère
+      }
+    );
+
+    const unsubPresence = syncUserPresence(firebaseUser.uid);
+
+    return () => {
+      unsubNotifs();
+      unsubPresence();
+    };
+  }, [firebaseUser?.uid]);
 
   const refreshProfile = useCallback(async () => {
-    await loadProfileAndCounts(auth.currentUser);
-  }, [loadProfileAndCounts]);
+    await loadProfileAndSession(auth.currentUser);
+  }, [loadProfileAndSession]);
 
   const refreshNotificationsCount = useCallback(async () => {
     if (!auth.currentUser) {
@@ -120,22 +171,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signInWithGoogle = async (preferredRole: UserRole = 'candidate') => {
     pendingRoleRef.current = preferredRole;
     try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      const profile = await ensureUserRecord({
-        uid: cred.user.uid,
-        email: cred.user.email || '',
-        displayName: cred.user.displayName || cred.user.email?.split('@')[0] || 'Utilisateur',
-        role: preferredRole,
-      });
+      const { user, profile } = await loginWithGoogleService(preferredRole);
       setUserProfile(profile);
+      try {
+        const session = await fetchServerVerifiedSession(user);
+        setIsAdmin(Boolean(session.isAdmin));
+      } catch {
+        setIsAdmin(false);
+      }
       return profile;
     } finally {
       pendingRoleRef.current = null;
     }
   };
 
-  const loginWithEmail = async (email: string, password: string) => {
-    await signInWithEmailAndPassword(auth, email.trim(), password);
+  const loginWithEmail = async (email: string, password: string): Promise<LoginResult> => {
+    const { user, profile } = await loginWithEmailService(email, password);
+    setUserProfile(profile);
+    let adminFlag = false;
+    try {
+      const session = await fetchServerVerifiedSession(user);
+      adminFlag = Boolean(session.isAdmin);
+      setIsAdmin(adminFlag);
+    } catch {
+      setIsAdmin(false);
+    }
+    return { user, profile, isAdmin: adminFlag };
   };
 
   const registerWithEmail = async (params: {
@@ -149,22 +210,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }) => {
     pendingRoleRef.current = params.role;
     try {
-      const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
-      await updateProfile(cred.user, { displayName: params.displayName.trim() });
-      try {
-        await sendEmailVerification(cred.user);
-      } catch {
-        // Ne pas bloquer l'inscription si la limite d'envoi email est atteinte
-      }
-      const profile = await ensureUserRecord({
-        uid: cred.user.uid,
-        email: cred.user.email || params.email.trim(),
-        displayName: params.displayName.trim(),
-        role: params.role,
-        city: params.city,
-        country: params.country,
-        phone: params.phone,
-      });
+      const { profile } = await registerWithEmailService(params);
       setUserProfile(profile);
       return profile;
     } finally {
@@ -173,19 +219,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const resetPassword = async (email: string) => {
-    await sendPasswordResetEmail(auth, email.trim());
+    await resetPasswordService(email);
   };
 
   const resendVerificationEmail = async () => {
-    if (auth.currentUser && !auth.currentUser.emailVerified) {
-      await sendEmailVerification(auth.currentUser);
-    }
+    await resendVerificationEmailService();
   };
 
   const logout = async () => {
-    await signOut(auth);
+    await logoutService();
     setUserProfile(null);
     setIsAdmin(false);
+    setAuthError(null);
     setUnreadNotificationsCount(0);
   };
 
@@ -201,6 +246,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         userProfile,
         isAdmin,
         loading,
+        authError,
         unreadNotificationsCount,
         refreshProfile,
         refreshNotificationsCount,
