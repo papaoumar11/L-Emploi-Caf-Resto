@@ -32,6 +32,7 @@ import {
   timestampToMillis,
 } from '../services/firestoreService';
 import { apiPostAuthed } from '../services/apiClient';
+import { validateAndUploadCvDocument } from '../services/storageService';
 
 export default function JobDetail() {
   const { id } = useParams<{ id: string }>();
@@ -47,6 +48,8 @@ export default function JobDetail() {
 
   const [coverLetter, setCoverLetter] = useState('');
   const [cvFileName, setCvFileName] = useState('');
+  const [cvStoragePath, setCvStoragePath] = useState('');
+  const [selectedCvFile, setSelectedCvFile] = useState<File | null>(null);
   const [isApplying, setIsApplying] = useState(false);
   const [hasApplied, setHasApplied] = useState(false);
   const [isGeneratingAI, setIsGeneratingAI] = useState(false);
@@ -89,6 +92,7 @@ export default function JobDetail() {
     getCandidateProfile(firebaseUser.uid)
       .then((prof) => {
         if (prof?.cvFileName) setCvFileName(prof.cvFileName);
+        if (prof?.cvStoragePath) setCvStoragePath(prof.cvStoragePath);
       })
       .catch(() => {});
   }, [job, firebaseUser]);
@@ -199,14 +203,34 @@ export default function JobDetail() {
       navigate('/login', { state: { from: `/jobs/${job.id}` } });
       return;
     }
+    if (userProfile?.role === 'recruiter') {
+      addToast('Connectez-vous avec un compte Candidat pour postuler à une offre.', 'error');
+      return;
+    }
     setIsApplying(true);
     try {
+      let finalCvName = cvFileName;
+      let finalCvStoragePath = cvStoragePath;
+
+      if (selectedCvFile) {
+        const token = await getIdToken();
+        const uploaded = await validateAndUploadCvDocument({
+          file: selectedCvFile,
+          token,
+          scope: 'application',
+          recruiterId: job.recruiterId,
+        });
+        finalCvName = uploaded.sanitizedName;
+        finalCvStoragePath = uploaded.storagePath;
+      }
+
       await applyToJob({
         job,
         candidateId: firebaseUser.uid,
         candidateName: userProfile?.displayName || firebaseUser.displayName || 'Candidat',
         coverLetter: coverLetter.trim() || 'Candidature transmise depuis la plateforme.',
-        cvFileName,
+        cvFileName: finalCvName,
+        cvStoragePath: finalCvStoragePath,
       });
       setHasApplied(true);
       addToast('Candidature envoyée avec succès !', 'success');
@@ -410,9 +434,24 @@ export default function JobDetail() {
                     />
                   </div>
 
-                  {cvFileName && (
+                  <div>
+                    <label className="block text-xs font-medium text-dark-700 dark:text-dark-300 mb-1">
+                      Joindre ou remplacer le CV (PDF, DOC, DOCX, max 5 Mo)
+                    </label>
+                    <input
+                      type="file"
+                      accept=".pdf,.doc,.docx,.txt"
+                      onChange={(e) => setSelectedCvFile(e.target.files?.[0] || null)}
+                      className="w-full text-xs text-dark-600 dark:text-dark-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:bg-dark-100 dark:file:bg-dark-700 file:text-xs file:font-semibold file:cursor-pointer"
+                    />
+                  </div>
+
+                  {(selectedCvFile || cvFileName) && (
                     <div className="text-xs text-dark-500 dark:text-dark-400 bg-dark-50 dark:bg-dark-900 p-2.5 rounded-lg border border-dark-100 dark:border-dark-700">
-                      CV associé : <strong className="text-dark-800 dark:text-white">{cvFileName}</strong>
+                      CV associé :{' '}
+                      <strong className="text-dark-800 dark:text-white">
+                        {selectedCvFile?.name || cvFileName}
+                      </strong>
                     </div>
                   )}
 

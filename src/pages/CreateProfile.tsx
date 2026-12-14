@@ -12,6 +12,7 @@ import {
   upsertCompany,
   addUserDocument,
 } from '../services/firestoreService';
+import { validateAndUploadCvDocument } from '../services/storageService';
 
 export default function CreateProfile() {
   usePageSEO({
@@ -21,7 +22,7 @@ export default function CreateProfile() {
   });
 
   const navigate = useNavigate();
-  const { registerWithEmail, signInWithGoogle } = useAuth();
+  const { registerWithEmail, signInWithGoogle, getIdToken } = useAuth();
   const { addToast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -138,9 +139,35 @@ export default function CreateProfile() {
 
       if (role === 'candidate') {
         let extractedText = '';
-        if (file && file.type.startsWith('text/')) {
-          extractedText = (await file.text()).slice(0, 15000);
+        let storagePath = '';
+        let uploadedName = file?.name || '';
+        let uploadedMime = file?.type || 'application/pdf';
+        let uploadedSize = file?.size || 0;
+
+        if (file) {
+          if (file.type.startsWith('text/')) {
+            extractedText = (await file.text()).slice(0, 15000);
+          }
+          try {
+            const token = await getIdToken();
+            const uploaded = await validateAndUploadCvDocument({
+              file,
+              token,
+              scope: 'personal',
+            });
+            storagePath = uploaded.storagePath;
+            uploadedName = uploaded.sanitizedName;
+            uploadedMime = uploaded.mimeType;
+            uploadedSize = uploaded.sizeBytes;
+          } catch (uploadErr) {
+            addToast(
+              uploadErr instanceof Error ? uploadErr.message : 'CV ignoré (format non valide).',
+              'error'
+            );
+            uploadedName = '';
+          }
         }
+
         await upsertCandidateProfile(user.uid, {
           displayName,
           jobTitle: formData.job,
@@ -148,16 +175,18 @@ export default function CreateProfile() {
           country: formData.country,
           experienceYears: 1,
           skills: [],
-          cvFileName: file?.name || '',
+          cvFileName: uploadedName,
+          cvStoragePath: storagePath,
           cvSummary: extractedText,
           openToWork: true,
         });
-        if (file) {
+        if (file && uploadedName) {
           await addUserDocument(user.uid, {
-            name: file.name,
+            name: uploadedName,
             docType: 'cv',
-            mimeType: file.type || 'application/pdf',
-            sizeBytes: file.size,
+            mimeType: uploadedMime,
+            sizeBytes: uploadedSize,
+            storagePath,
             contentText: extractedText,
           });
         }

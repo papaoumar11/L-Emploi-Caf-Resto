@@ -52,6 +52,7 @@ export interface CandidateProfileRecord {
   experienceYears?: number;
   skills: string[];
   cvFileName?: string;
+  cvStoragePath?: string;
   cvSummary?: string;
   openToWork: boolean;
   createdAt?: Timestamp;
@@ -119,6 +120,7 @@ export interface ApplicationRecord {
   candidateName: string;
   coverLetter: string;
   cvFileName?: string;
+  cvStoragePath?: string;
   status: ApplicationStatus;
   statusHistory: ApplicationHistoryStep[];
   createdAt?: Timestamp;
@@ -144,6 +146,7 @@ export interface UserDocumentRecord {
   docType: 'cv' | 'cover_letter' | 'certificate';
   mimeType: string;
   sizeBytes: number;
+  storagePath?: string;
   contentText?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -278,7 +281,7 @@ export async function ensureUserRecord(params: {
 
 export async function updateUserRecord(
   uid: string,
-  updates: Partial<Pick<UserProfileRecord, 'displayName' | 'phone' | 'city' | 'country' | 'role'>>
+  updates: Partial<Pick<UserProfileRecord, 'displayName' | 'phone' | 'city' | 'country'>>
 ): Promise<void> {
   const existing = await getUserRecord(uid);
   if (!existing) throw new Error('Compte introuvable.');
@@ -288,7 +291,7 @@ export async function updateUserRecord(
       email: existing.email,
       displayName: updates.displayName ?? existing.displayName,
       phone: updates.phone ?? existing.phone ?? '',
-      role: updates.role ?? existing.role,
+      role: existing.role,
       city: updates.city ?? existing.city ?? 'Casablanca',
       country: updates.country ?? existing.country ?? 'Maroc',
       planId: existing.planId,
@@ -335,6 +338,7 @@ export async function upsertCandidateProfile(
       experienceYears: Number(data.experienceYears ?? 0),
       skills: (data.skills || []).slice(0, 40),
       cvFileName: (data.cvFileName || '').slice(0, 200),
+      cvStoragePath: (data.cvStoragePath || '').slice(0, 500),
       cvSummary: (data.cvSummary || '').slice(0, 10000),
       openToWork: Boolean(data.openToWork),
       createdAt: existing?.createdAt || serverTimestamp(),
@@ -592,6 +596,7 @@ export async function applyToJob(params: {
   candidateName: string;
   coverLetter: string;
   cvFileName?: string;
+  cvStoragePath?: string;
 }): Promise<string> {
   try {
     const existingApps = await listCandidateApplications(params.candidateId);
@@ -611,6 +616,7 @@ export async function applyToJob(params: {
       candidateName: params.candidateName.slice(0, 120),
       coverLetter: params.coverLetter.trim().slice(0, 8000),
       cvFileName: (params.cvFileName || '').slice(0, 200),
+      cvStoragePath: (params.cvStoragePath || '').slice(0, 500),
       status: 'Nouvelle' as ApplicationStatus,
       statusHistory: [
         {
@@ -774,7 +780,8 @@ export async function addUserDocument(
       name: docData.name.slice(0, 200),
       docType: docData.docType,
       mimeType: docData.mimeType.slice(0, 120),
-      sizeBytes: Math.min(10485760, Math.max(0, Number(docData.sizeBytes))),
+      sizeBytes: Math.min(5242880, Math.max(1, Number(docData.sizeBytes))),
+      storagePath: (docData.storagePath || '').slice(0, 500),
       contentText: (docData.contentText || '').slice(0, 25000),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),

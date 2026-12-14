@@ -1,23 +1,31 @@
-# Spécification de Sécurité Firestore — L'Emploi Café & Resto
+# Spécification de Sécurité Firestore & Storage — L'Emploi Café & Resto
 
-## 1. Principe de Refus par Défaut et Isolation des PII
-- Tout accès non explicitement autorisé est bloqué via `match /{document=**} { allow read, write: if false; }`.
-- Les données personnelles privées (`email`, `phone`, `planId`) résident exclusivement dans `/users/{userId}`, accessibles uniquement au propriétaire authentifié (`request.auth.uid == userId`).
-- Les profils candidats consultables par les recruteurs (`/candidateProfiles/{userId}`) excluent toute donnée de contact directe (`email`, `phone`) et requièrent une authentification.
+## 1. Principe de Refus par Défaut, RBAC et Isolation des PII
+- Tout accès non explicitement autorisé est bloqué via `match /{document=**} { allow read, write: if false; }` dans `firestore.rules` et `storage.rules`.
+- Les rôles administrateurs ne peuvent **jamais** être attribués ou modifiés depuis le frontend (`allow write: if false` sur `/admins/{adminId}` ; `role` protégé sur `/users/{userId}` ; vérification serveur via `ADMIN_EMAILS` / custom claim `admin` après `verifyIdToken` + `email_verified == true`).
+- Les données personnelles privées (`email`, `phone`, `planId`, `role`) résident dans `/users/{userId}`, accessibles uniquement au propriétaire (`request.auth.uid == userId`) ou à un administrateur vérifié.
+- La CVthèque (`/candidateProfiles/{userId}`) exclut toute donnée de contact directe (`email`, `phone`) et n'est accessible en lecture qu'au propriétaire, aux recruteurs authentifiés (`role == 'recruiter'`) et aux administrateurs (jamais aux autres candidats ni au public).
 
-## 2. Matrice d'Autorisation
+## 2. Matrice d'Autorisation Firestore
 | Collection | Lecture (`get` / `list`) | Création | Mise à jour | Suppression |
 |---|---|---|---|---|
-| `/users/{userId}` | Propriétaire uniquement | Propriétaire (`planId == 'free'`) | Propriétaire (`uid`, `createdAt`, `planId` immuables) | Propriétaire |
-| `/candidateProfiles/{userId}` | Utilisateur authentifié | Propriétaire | Propriétaire (`uid`, `createdAt` immuables) | Propriétaire |
-| `/companies/{companyId}` | Public | Authentifié (`ownerId == uid`) | Propriétaire (`ownerId`, `createdAt` immuables) | Propriétaire |
-| `/jobs/{jobId}` | Public si `status == 'published'`, sinon `recruiterId == uid` | Authentifié (`recruiterId == uid`, `views == 0`, `sponsored == false`) | Propriétaire (`recruiterId`) ou incrément `+1` de `views` par utilisateur authentifié sur offre publiée | Propriétaire (`recruiterId`) |
-| `/applications/{applicationId}` | `candidateId == uid` ou `recruiterId == uid` | Candidat (`candidateId == uid`, `status == 'Nouvelle'`) | Recruteur (`recruiterId == uid`, champs d'identité immuables) | Candidat (`candidateId == uid`) |
-| `/users/{userId}/favorites/{jobId}` | Propriétaire | Propriétaire | Propriétaire | Propriétaire |
-| `/users/{userId}/followingCompanies/{companyId}` | Propriétaire | Propriétaire | Propriétaire | Propriétaire |
-| `/users/{userId}/documents/{docId}` | Propriétaire | Propriétaire | Propriétaire | Propriétaire |
-| `/alerts/{alertId}` | Propriétaire (`userId == uid`) | Authentifié (`userId == uid`) | Propriétaire (`userId`, `createdAt` immuables) | Propriétaire (`userId == uid`) |
-| `/notifications/{notificationId}` | Destinataire (`userId == uid`) | Authentifié (`senderId == uid`, `read == false`) | Destinataire (`read` uniquement) | Destinataire (`userId == uid`) |
-| `/messages/{messageId}` | Expéditeur ou Destinataire | Authentifié (`senderId == uid`, `read == false`) | Destinataire (`read` uniquement) | Expéditeur (`senderId == uid`) |
-| `/reviews/{reviewId}` | Public si `targetType == 'company'`, authentifié si `candidate` | Authentifié (`authorId == uid`, `rating` 1..5) | Auteur (`authorId == uid`) | Auteur (`authorId == uid`) |
-| `/subscriptions/{userId}` | Propriétaire (`userId == uid`) | Propriétaire (`planId == 'free'`, `offerLimit == 1`) | Interdit côté client (géré via webhook/serveur) | Interdit côté client |
+| `/admins/{adminId}` | Propriétaire ou Admin (`list`: Admin uniquement) | Interdit côté client | Interdit côté client | Interdit côté client |
+| `/users/{userId}` | `get`: Propriétaire ou Admin (`list`: Admin uniquement) | Propriétaire (`role in ['candidate','recruiter']`, `planId == 'free'`) | Propriétaire (`uid`, `email`, `role`, `planId`, `createdAt` immuables) ou Admin | Propriétaire ou Admin |
+| `/candidateProfiles/{userId}` | Propriétaire, Recruteur vérifié ou Admin | Propriétaire (`role == 'candidate'`) ou Admin | Propriétaire (`uid`, `createdAt` immuables) ou Admin | Propriétaire ou Admin |
+| `/companies/{companyId}` | Public | Recruteur (`ownerId == uid`) ou Admin | Propriétaire Recruteur (`ownerId`, `createdAt` immuables) ou Admin | Propriétaire Recruteur ou Admin |
+| `/jobs/{jobId}` | Public si `status == 'published'`, sinon Recruteur propriétaire ou Admin | Recruteur (`recruiterId == uid`, `views == 0`, `sponsored == false`) ou Admin | Recruteur propriétaire, Admin, ou `+1 views` authentifié sur offre publiée | Recruteur propriétaire ou Admin |
+| `/applications/{applicationId}` | Candidat concerné, Recruteur concerné ou Admin | Candidat (`candidateId == uid`, `status == 'Nouvelle'`, offre publiée vérifiée via `get()`) | Recruteur concerné (`jobId`, `recruiterId`, `candidateId`, `createdAt` immuables) ou Admin | Candidat concerné ou Admin |
+| `/users/{userId}/favorites/{jobId}` | Propriétaire ou Admin | Propriétaire | Interdit | Propriétaire ou Admin |
+| `/users/{userId}/followingCompanies/{companyId}` | Propriétaire ou Admin | Propriétaire | Interdit | Propriétaire ou Admin |
+| `/users/{userId}/documents/{docId}` | Propriétaire ou Admin | Propriétaire | Propriétaire | Propriétaire ou Admin |
+| `/alerts/{alertId}` | Propriétaire (`userId == uid`) ou Admin | Propriétaire | Propriétaire | Propriétaire ou Admin |
+| `/notifications/{notificationId}` | Destinataire (`userId == uid`) ou Admin | Authentifié (`senderId == uid`, `read == false`) | Destinataire (`read` uniquement) | Destinataire ou Admin |
+| `/messages/{messageId}` | Expéditeur, Destinataire ou Admin | Authentifié (`senderId == uid`, `read == false`) | Destinataire (`read` uniquement) | Expéditeur ou Admin |
+| `/reviews/{reviewId}` | Public si `targetType == 'company'`, authentifié si `candidate` | Authentifié (`authorId == uid`, `rating` 1..5) | Auteur ou Admin | Auteur ou Admin |
+| `/subscriptions/{userId}` | `get`: Propriétaire ou Admin (`list`: Admin uniquement) | Propriétaire (`planId == 'free'`, `offerLimit == 1`) | Admin / Backend uniquement | Admin / Backend uniquement |
+
+## 3. Matrice d'Autorisation Firebase Storage (`storage.rules`)
+| Chemin | Lecture | Écriture / Suppression | Contraintes |
+|---|---|---|---|
+| `/cvs/{userId}/{fileName}` | Propriétaire (`uid == userId`) ou Admin vérifié | Propriétaire (`uid == userId`) | Taille ≤ 5 Mo, MIME PDF/DOC/DOCX/TXT uniquement, validé préalablement côté serveur (`/api/documents/validate` magic bytes) |
+| `/application-cvs/{recruiterId}/{candidateId}/{fileName}` | Candidat (`uid == candidateId`), Recruteur cible (`uid == recruiterId`), ou Admin | Candidat (`uid == candidateId`) | Taille ≤ 5 Mo, MIME PDF/DOC/DOCX/TXT uniquement ; aucun tiers (Candidat B ou Recruteur B) ne peut y accéder |

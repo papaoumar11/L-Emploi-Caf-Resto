@@ -18,6 +18,7 @@ const CandidateProfile = lazy(() => import('./pages/CandidateProfile'));
 const CreateProfile = lazy(() => import('./pages/CreateProfile'));
 const Login = lazy(() => import('./pages/Login'));
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
+const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 const AboutPage = lazy(() => import('./pages/LegalAndInfo').then((m) => ({ default: m.AboutPage })));
 const ContactPage = lazy(() => import('./pages/LegalAndInfo').then((m) => ({ default: m.ContactPage })));
 const PricingPage = lazy(() => import('./pages/LegalAndInfo').then((m) => ({ default: m.PricingPage })));
@@ -48,7 +49,7 @@ function AppContent() {
             <Route
               path="/candidates"
               element={
-                <ProtectedRoute>
+                <ProtectedRoute requiredRole="candidate">
                   <CandidateDashboard />
                 </ProtectedRoute>
               }
@@ -56,8 +57,16 @@ function AppContent() {
             <Route
               path="/companies"
               element={
-                <ProtectedRoute>
+                <ProtectedRoute requiredRole="recruiter">
                   <RecruiterDashboard />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin"
+              element={
+                <ProtectedRoute requireAdmin>
+                  <AdminDashboard />
                 </ProtectedRoute>
               }
             />

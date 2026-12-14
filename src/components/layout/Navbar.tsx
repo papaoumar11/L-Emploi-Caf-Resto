@@ -10,7 +10,7 @@ export default function Navbar() {
   const [isDarkMode, setIsDarkMode] = useState(() => localStorage.getItem('theme') === 'dark');
   const location = useLocation();
   const navigate = useNavigate();
-  const { firebaseUser, userProfile, unreadNotificationsCount, logout } = useAuth();
+  const { firebaseUser, userProfile, isAdmin, unreadNotificationsCount, logout } = useAuth();
   const { addToast } = useToast();
 
   useEffect(() => {
@@ -37,11 +37,20 @@ export default function Navbar() {
     { name: 'Accueil', path: '/' },
     { name: "Offres d'emploi", path: '/jobs' },
     { name: 'Tarifs', path: '/pricing' },
-    { name: 'Candidats', path: '/candidates' },
-    { name: 'Entreprises', path: '/companies' },
+    ...(!firebaseUser || isAdmin || userProfile?.role === 'candidate'
+      ? [{ name: 'Candidats', path: '/candidates' }]
+      : []),
+    ...(!firebaseUser || isAdmin || userProfile?.role === 'recruiter'
+      ? [{ name: 'Entreprises', path: '/companies' }]
+      : []),
+    ...(firebaseUser && isAdmin ? [{ name: 'Admin', path: '/admin' }] : []),
   ];
 
-  const dashboardPath = userProfile?.role === 'recruiter' ? '/companies' : '/candidates';
+  const dashboardPath = isAdmin
+    ? '/admin'
+    : userProfile?.role === 'recruiter'
+    ? '/companies'
+    : '/candidates';
 
   return (
     <header className="fixed top-0 w-full z-50 bg-dark-900/95 backdrop-blur-md text-white h-[70px] flex items-center shadow-md dark:border-b dark:border-white/10">

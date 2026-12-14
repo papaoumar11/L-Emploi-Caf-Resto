@@ -58,6 +58,11 @@ import {
   formatRelativeDateFr,
 } from '../services/firestoreService';
 import { apiPostAuthed } from '../services/apiClient';
+import {
+  validateAndUploadCvDocument,
+  getProtectedDocumentDownloadUrl,
+  deleteProtectedStorageFile,
+} from '../services/storageService';
 
 type CandidateTab =
   | 'profil'
@@ -242,11 +247,19 @@ export default function CandidateDashboard() {
       if (file.type.startsWith('text/')) {
         contentText = (await file.text()).slice(0, 20000);
       }
+      const token = await getIdToken();
+      const uploaded = await validateAndUploadCvDocument({
+        file,
+        token,
+        scope: 'personal',
+      });
+
       await addUserDocument(firebaseUser.uid, {
-        name: file.name,
+        name: uploaded.sanitizedName,
         docType: 'cv',
-        mimeType: file.type || 'application/pdf',
-        sizeBytes: file.size,
+        mimeType: uploaded.mimeType,
+        sizeBytes: uploaded.sizeBytes,
+        storagePath: uploaded.storagePath,
         contentText: contentText || cvSummary,
       });
       await upsertCandidateProfile(firebaseUser.uid, {
@@ -257,13 +270,18 @@ export default function CandidateDashboard() {
         country,
         experienceYears,
         skills,
-        cvFileName: file.name,
+        cvFileName: uploaded.sanitizedName,
+        cvStoragePath: uploaded.storagePath,
         cvSummary: contentText || cvSummary,
         openToWork,
       });
       const docs = await listUserDocuments(firebaseUser.uid);
       setDocuments(docs);
-      addToast(`Document "${file.name}" enregistré !`, 'success');
+      if (uploaded.warning) {
+        addToast(uploaded.warning, 'info');
+      } else {
+        addToast(`Document "${uploaded.sanitizedName}" validé et téléversé en sécurité !`, 'success');
+      }
     } catch (err) {
       addToast(err instanceof Error ? err.message : "Erreur lors de l'ajout du document.", 'error');
     }
@@ -780,9 +798,27 @@ export default function CandidateDashboard() {
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
-                          {d.contentText && (
+                          {(d.storagePath || d.contentText) && (
                             <button
-                              onClick={() => {
+                              onClick={async () => {
+                                if (d.storagePath) {
+                                  try {
+                                    const url = await getProtectedDocumentDownloadUrl(d.storagePath);
+                                    const a = document.createElement('a');
+                                    a.href = url;
+                                    a.target = '_blank';
+                                    a.rel = 'noopener noreferrer';
+                                    a.download = d.name;
+                                    a.click();
+                                    return;
+                                  } catch (err) {
+                                    addToast(
+                                      err instanceof Error ? err.message : 'Impossible de télécharger depuis Storage.',
+                                      'error'
+                                    );
+                                    return;
+                                  }
+                                }
                                 const blob = new Blob([d.contentText || ''], { type: 'text/plain;charset=utf-8' });
                                 const url = URL.createObjectURL(blob);
                                 const a = document.createElement('a');
@@ -792,13 +828,14 @@ export default function CandidateDashboard() {
                                 URL.revokeObjectURL(url);
                               }}
                               className="p-2 text-dark-500 hover:text-primary-500 cursor-pointer"
-                              title="Télécharger l'extrait"
+                              title={d.storagePath ? 'Télécharger le fichier' : "Télécharger l'extrait"}
                             >
                               <Download className="w-4 h-4" />
                             </button>
                           )}
                           <button
                             onClick={async () => {
+                              await deleteProtectedStorageFile(d.storagePath);
                               await deleteUserDocument(firebaseUser.uid, d.id);
                               setDocuments(documents.filter((x) => x.id !== d.id));
                               addToast('Document supprimé', 'info');

@@ -1,0 +1,55 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // 1. Verrouillage global par défaut
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isAuthenticated() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.admin == true ||
+        (request.auth.token.email_verified == true &&
+          request.auth.token.email in ['papaoumar70@gmail.com'])
+      );
+    }
+
+    function isValidDocumentUpload() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && (
+          request.resource.contentType == 'application/pdf' ||
+          request.resource.contentType == 'application/msword' ||
+          request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+          request.resource.contentType == 'text/plain'
+        );
+    }
+
+    // 2. Coffre-fort personnel des CV et documents du candidat (strictement privé)
+    match /cvs/{userId}/{fileName} {
+      allow read: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
+      allow create, update: if isAuthenticated()
+        && request.auth.uid == userId
+        && fileName.size() <= 200
+        && isValidDocumentUpload();
+      allow delete: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
+    }
+
+    // 3. CV joints à une candidature spécifique (isolé entre ce candidat et ce recruteur uniquement)
+    match /application-cvs/{recruiterId}/{candidateId}/{fileName} {
+      allow read: if isAuthenticated()
+        && (request.auth.uid == candidateId || request.auth.uid == recruiterId || isAdmin());
+      allow create, update: if isAuthenticated()
+        && request.auth.uid == candidateId
+        && fileName.size() <= 200
+        && isValidDocumentUpload();
+      allow delete: if isAuthenticated() && (request.auth.uid == candidateId || isAdmin());
+    }
+  }
+}

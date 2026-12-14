@@ -21,12 +21,13 @@ import {
 export default function CandidateProfile() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { firebaseUser, userProfile } = useAuth();
+  const { firebaseUser, userProfile, isAdmin } = useAuth();
   const { addToast } = useToast();
 
   const [candidate, setCandidate] = useState<CandidateProfileRecord | null>(null);
   const [reviews, setReviews] = useState<ReviewRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [accessDenied, setAccessDenied] = useState(false);
   const [isReviewFormOpen, setIsReviewFormOpen] = useState(false);
   const [isCVPreviewOpen, setIsCVPreviewOpen] = useState(false);
   const [isContactModalOpen, setIsContactModalOpen] = useState(false);
@@ -42,16 +43,31 @@ export default function CandidateProfile() {
       setLoading(false);
       return;
     }
+    const targetId = id || firebaseUser.uid;
+    const canView =
+      isAdmin ||
+      userProfile?.role === 'recruiter' ||
+      targetId === firebaseUser.uid;
+
+    if (!canView && userProfile) {
+      setAccessDenied(true);
+      setLoading(false);
+      return;
+    }
+
     let active = true;
     const load = async () => {
       setLoading(true);
+      setAccessDenied(false);
       try {
         let target: CandidateProfileRecord | null = null;
         if (id) {
           target = await getCandidateProfile(id);
-        } else {
+        } else if (isAdmin || userProfile?.role === 'recruiter') {
           const all = await listCandidateProfiles(1);
           target = all[0] || null;
+        } else {
+          target = await getCandidateProfile(firebaseUser.uid);
         }
         if (!active) return;
         setCandidate(target);
@@ -59,8 +75,12 @@ export default function CandidateProfile() {
           const revs = await listReviews('candidate', target.uid);
           if (active) setReviews(revs);
         }
-      } catch (err) {
+      } catch (err: unknown) {
         console.error(err);
+        const msg = err instanceof Error ? err.message : '';
+        if (active && (msg.includes('permission') || msg.includes('PERMISSION_DENIED'))) {
+          setAccessDenied(true);
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -69,7 +89,7 @@ export default function CandidateProfile() {
     return () => {
       active = false;
     };
-  }, [id, firebaseUser?.uid]);
+  }, [id, firebaseUser?.uid, userProfile?.role, isAdmin]);
 
   const handleReviewSubmit = async (rating: number, comment: string) => {
     if (!candidate || !firebaseUser) return;
@@ -113,6 +133,22 @@ export default function CandidateProfile() {
           >
             Se connecter
           </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (accessDenied) {
+    return (
+      <div className="min-h-screen bg-dark-50 dark:bg-dark-900 pt-32 pb-20 px-4">
+        <div className="max-w-lg mx-auto bg-white dark:bg-dark-800 rounded-2xl p-8 border border-dark-100 dark:border-dark-700 text-center">
+          <h1 className="text-xl font-bold text-dark-900 dark:text-white mb-2">Accès non autorisé</h1>
+          <p className="text-sm text-dark-500 mb-6">
+            Conformément aux règles de confidentialité, seuls les recruteurs authentifiés ou le candidat propriétaire peuvent consulter ce profil.
+          </p>
+          <Link to="/jobs" className="px-5 py-2.5 bg-primary-500 text-white rounded-md font-semibold text-sm inline-block">
+            Explorer les offres
+          </Link>
         </div>
       </div>
     );
@@ -181,7 +217,7 @@ export default function CandidateProfile() {
                 <h2 className="text-xl font-bold text-dark-900 dark:text-white">
                   Évaluations des Recruteurs ({reviews.length})
                 </h2>
-                {!isReviewFormOpen && candidate.uid !== firebaseUser.uid && (
+                {!isReviewFormOpen && (userProfile?.role === 'recruiter' || isAdmin) && candidate.uid !== firebaseUser.uid && (
                   <button
                     onClick={() => setIsReviewFormOpen(true)}
                     className="bg-primary-500 hover:bg-primary-600 text-white text-sm font-semibold px-4 py-2 rounded-md cursor-pointer"

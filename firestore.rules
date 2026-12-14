@@ -8,7 +8,7 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // 2. Fonctions utilitaires
+    // 2. Fonctions utilitaires & RBAC
     function isAuthenticated() {
       return request.auth != null && request.auth.uid != null;
     }
@@ -17,8 +17,28 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isAuthenticated() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        || request.auth.token.admin == true
+        || (request.auth.token.email_verified == true && request.auth.token.email in ['papaoumar70@gmail.com'])
+      );
+    }
+
+    function hasUserProfile() {
+      return isAuthenticated() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isRecruiter() {
+      return hasUserProfile() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'recruiter';
+    }
+
+    function isCandidate() {
+      return hasUserProfile() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'candidate';
+    }
+
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && !id.matches('.*[/\\\\].*');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function incoming() {
@@ -37,7 +57,7 @@ service cloud.firestore {
       return val is string && val.size() <= maxLen;
     }
 
-    // 3. Validateurs d'entités
+    // 3. Validateurs d'entités (Blueprint Synchronicity)
     function isValidUser(data, userId) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'planId', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['uid', 'email', 'displayName', 'phone', 'role', 'city', 'country', 'planId', 'createdAt', 'updatedAt'])
@@ -55,7 +75,7 @@ service cloud.firestore {
 
     function isValidCandidateProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'jobTitle', 'city', 'country', 'skills', 'openToWork', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'jobTitle', 'bio', 'city', 'country', 'experienceYears', 'skills', 'cvFileName', 'cvSummary', 'openToWork', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'jobTitle', 'bio', 'city', 'country', 'experienceYears', 'skills', 'cvFileName', 'cvStoragePath', 'cvSummary', 'openToWork', 'createdAt', 'updatedAt'])
         && data.uid == userId
         && isNonEmptyStr(data.displayName, 120)
         && isOptionalStr(data.jobTitle, 120)
@@ -64,7 +84,9 @@ service cloud.firestore {
         && isOptionalStr(data.country, 100)
         && (!('experienceYears' in data) || (data.experienceYears is number && data.experienceYears >= 0 && data.experienceYears <= 70))
         && data.skills is list && data.skills.size() <= 40
+        && (data.skills.size() == 0 || data.skills[0] is string)
         && (!('cvFileName' in data) || isOptionalStr(data.cvFileName, 200))
+        && (!('cvStoragePath' in data) || isOptionalStr(data.cvStoragePath, 500))
         && (!('cvSummary' in data) || isOptionalStr(data.cvSummary, 10000))
         && data.openToWork is bool
         && data.createdAt is timestamp
@@ -135,7 +157,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'jobId', 'jobTitle', 'companyId', 'companyName', 'recruiterId',
-          'candidateId', 'candidateName', 'coverLetter', 'cvFileName', 'status',
+          'candidateId', 'candidateName', 'coverLetter', 'cvFileName', 'cvStoragePath', 'status',
           'statusHistory', 'createdAt', 'updatedAt'
         ])
         && isNonEmptyStr(data.jobId, 128)
@@ -147,8 +169,10 @@ service cloud.firestore {
         && isNonEmptyStr(data.candidateName, 120)
         && isOptionalStr(data.coverLetter, 8000)
         && (!('cvFileName' in data) || isOptionalStr(data.cvFileName, 200))
+        && (!('cvStoragePath' in data) || isOptionalStr(data.cvStoragePath, 500))
         && data.status in ['Nouvelle', 'En cours d\'examen', 'Présélectionnée', 'Entretien', 'Acceptée', 'Refusée']
-        && data.statusHistory is list && data.statusHistory.size() <= 25
+        && data.statusHistory is list && data.statusHistory.size() >= 1 && data.statusHistory.size() <= 25
+        && data.statusHistory[0] is map
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -169,11 +193,18 @@ service cloud.firestore {
 
     function isValidDocument(data) {
       return data.keys().hasAll(['name', 'docType', 'mimeType', 'sizeBytes', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'docType', 'mimeType', 'sizeBytes', 'contentText', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'docType', 'mimeType', 'sizeBytes', 'storagePath', 'contentText', 'createdAt', 'updatedAt'])
         && isNonEmptyStr(data.name, 200)
         && data.docType in ['cv', 'cover_letter', 'certificate']
         && isNonEmptyStr(data.mimeType, 120)
-        && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 10485760
+        && data.mimeType in [
+          'application/pdf',
+          'application/msword',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'text/plain'
+        ]
+        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 5242880
+        && (!('storagePath' in data) || isOptionalStr(data.storagePath, 500))
         && (!('contentText' in data) || isOptionalStr(data.contentText, 25000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -246,39 +277,54 @@ service cloud.firestore {
     }
 
     // 4. Règles par collection
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
     match /users/{userId} {
-      allow get: if isValidId(userId) && isOwner(userId);
-      allow list: if isOwner(userId);
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
       allow create: if isValidId(userId)
         && isOwner(userId)
         && incoming().planId == 'free'
+        && incoming().role in ['candidate', 'recruiter']
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && isValidUser(incoming(), userId);
       allow update: if isValidId(userId)
-        && isOwner(userId)
+        && isValidUser(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
-        && incoming().planId == existing().planId
         && incoming().updatedAt == request.time
-        && isValidUser(incoming(), userId);
-      allow delete: if isValidId(userId) && isOwner(userId);
+        && (
+          (
+            isOwner(userId)
+            && incoming().email == existing().email
+            && incoming().role == existing().role
+            && incoming().planId == existing().planId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'city', 'country', 'updatedAt'])
+          )
+          || isAdmin()
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
 
       match /favorites/{jobId} {
-        allow get: if isValidId(userId) && isValidId(jobId) && isOwner(userId);
-        allow list: if isValidId(userId) && isOwner(userId);
+        allow get: if isValidId(userId) && isValidId(jobId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
         allow create: if isValidId(userId) && isValidId(jobId)
           && isOwner(userId)
           && incoming().jobId == jobId
           && incoming().createdAt == request.time
           && isValidFavorite(incoming());
         allow update: if false;
-        allow delete: if isValidId(userId) && isValidId(jobId) && isOwner(userId);
+        allow delete: if isValidId(userId) && isValidId(jobId) && (isOwner(userId) || isAdmin());
       }
 
       match /followingCompanies/{companyId} {
-        allow get: if isValidId(userId) && isValidId(companyId) && isOwner(userId);
-        allow list: if isValidId(userId) && isOwner(userId);
+        allow get: if isValidId(userId) && isValidId(companyId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
         allow create: if isValidId(userId) && isValidId(companyId)
           && isOwner(userId)
           && incoming().keys().hasAll(['companyId', 'companyName', 'createdAt'])
@@ -287,12 +333,12 @@ service cloud.firestore {
           && isNonEmptyStr(incoming().companyName, 160)
           && incoming().createdAt == request.time;
         allow update: if false;
-        allow delete: if isValidId(userId) && isValidId(companyId) && isOwner(userId);
+        allow delete: if isValidId(userId) && isValidId(companyId) && (isOwner(userId) || isAdmin());
       }
 
       match /documents/{docId} {
-        allow get: if isValidId(userId) && isValidId(docId) && isOwner(userId);
-        allow list: if isValidId(userId) && isOwner(userId);
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
         allow create: if isValidId(userId) && isValidId(docId)
           && isOwner(userId)
           && incoming().createdAt == request.time
@@ -302,26 +348,35 @@ service cloud.firestore {
           && isOwner(userId)
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'docType', 'mimeType', 'sizeBytes', 'storagePath', 'contentText', 'updatedAt'])
           && isValidDocument(incoming());
-        allow delete: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+        allow delete: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
       }
     }
 
     match /candidateProfiles/{userId} {
-      allow get: if isValidId(userId) && isAuthenticated();
-      allow list: if isAuthenticated();
+      allow get: if isValidId(userId) && (isOwner(userId) || isRecruiter() || isAdmin());
+      allow list: if isRecruiter() || isAdmin();
       allow create: if isValidId(userId)
         && isOwner(userId)
+        && (isCandidate() || isAdmin())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && isValidCandidateProfile(incoming(), userId);
       allow update: if isValidId(userId)
-        && isOwner(userId)
+        && isValidCandidateProfile(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && isValidCandidateProfile(incoming(), userId);
-      allow delete: if isValidId(userId) && isOwner(userId);
+        && (
+          (
+            isOwner(userId)
+            && (isCandidate() || isAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'jobTitle', 'bio', 'city', 'country', 'experienceYears', 'skills', 'cvFileName', 'cvStoragePath', 'cvSummary', 'openToWork', 'updatedAt'])
+          )
+          || isAdmin()
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
     match /companies/{companyId} {
@@ -329,81 +384,111 @@ service cloud.firestore {
       allow list: if true;
       allow create: if isValidId(companyId)
         && isAuthenticated()
+        && (isRecruiter() || isAdmin())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && isValidCompany(incoming());
       allow update: if isValidId(companyId)
         && isAuthenticated()
-        && existing().ownerId == request.auth.uid
+        && isValidCompany(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && isValidCompany(incoming());
+        && (
+          (
+            existing().ownerId == request.auth.uid
+            && isRecruiter()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'sector', 'city', 'country', 'size', 'description', 'website', 'updatedAt'])
+          )
+          || isAdmin()
+        );
       allow delete: if isValidId(companyId)
         && isAuthenticated()
-        && existing().ownerId == request.auth.uid;
+        && ((existing().ownerId == request.auth.uid && isRecruiter()) || isAdmin());
     }
 
     match /jobs/{jobId} {
-      allow get: if isValidId(jobId) && (existing().status == 'published' || (isAuthenticated() && existing().recruiterId == request.auth.uid));
-      allow list: if existing().status == 'published' || (isAuthenticated() && existing().recruiterId == request.auth.uid);
+      allow get: if isValidId(jobId) && (existing().status == 'published' || (isAuthenticated() && existing().recruiterId == request.auth.uid) || isAdmin());
+      allow list: if existing().status == 'published' || (isAuthenticated() && existing().recruiterId == request.auth.uid) || isAdmin();
       allow create: if isValidId(jobId)
         && isAuthenticated()
+        && (isRecruiter() || isAdmin())
         && incoming().recruiterId == request.auth.uid
         && incoming().views == 0
         && incoming().sponsored == false
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && isValidJob(incoming());
-      allow update: if isValidId(jobId) && isAuthenticated() && (
-        (
-          existing().recruiterId == request.auth.uid
-          && incoming().recruiterId == existing().recruiterId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && isValidJob(incoming())
-        ) || (
-          existing().status == 'published'
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['views'])
-          && incoming().views == existing().views + 1
-        )
-      );
+      allow update: if isValidId(jobId)
+        && isAuthenticated()
+        && isValidJob(incoming())
+        && (
+          (
+            existing().recruiterId == request.auth.uid
+            && isRecruiter()
+            && incoming().recruiterId == existing().recruiterId
+            && incoming().companyId == existing().companyId
+            && incoming().sponsored == existing().sponsored
+            && incoming().views == existing().views
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'companyName', 'description', 'requirements', 'sector', 'establishmentType', 'city', 'country', 'lat', 'lng', 'contractType', 'workSchedule', 'experienceLevel', 'salaryMin', 'salaryMax', 'salaryDisplay', 'currency', 'status', 'urgent', 'deadline', 'updatedAt'])
+          )
+          || (
+            existing().status == 'published'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['views'])
+            && incoming().views == existing().views + 1
+          )
+          || isAdmin()
+        );
       allow delete: if isValidId(jobId)
         && isAuthenticated()
-        && existing().recruiterId == request.auth.uid;
+        && ((existing().recruiterId == request.auth.uid && isRecruiter()) || isAdmin());
     }
 
     match /applications/{applicationId} {
       allow get: if isValidId(applicationId)
         && isAuthenticated()
-        && (existing().candidateId == request.auth.uid || existing().recruiterId == request.auth.uid);
+        && (existing().candidateId == request.auth.uid || existing().recruiterId == request.auth.uid || isAdmin());
       allow list: if isAuthenticated()
-        && (existing().candidateId == request.auth.uid || existing().recruiterId == request.auth.uid);
+        && (existing().candidateId == request.auth.uid || existing().recruiterId == request.auth.uid || isAdmin());
       allow create: if isValidId(applicationId)
         && isAuthenticated()
+        && (isCandidate() || isAdmin())
         && incoming().candidateId == request.auth.uid
         && incoming().status == 'Nouvelle'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && isValidApplication(incoming());
+        && isValidApplication(incoming())
+        && exists(/databases/$(database)/documents/jobs/$(incoming().jobId))
+        && get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.status == 'published'
+        && get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.recruiterId == incoming().recruiterId;
       allow update: if isValidId(applicationId)
         && isAuthenticated()
-        && existing().recruiterId == request.auth.uid
+        && isValidApplication(incoming())
         && incoming().jobId == existing().jobId
         && incoming().recruiterId == existing().recruiterId
         && incoming().candidateId == existing().candidateId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && isValidApplication(incoming());
+        && (
+          (
+            existing().recruiterId == request.auth.uid
+            && isRecruiter()
+            && !(existing().status in ['Acceptée', 'Refusée'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'statusHistory', 'updatedAt'])
+          )
+          || isAdmin()
+        );
       allow delete: if isValidId(applicationId)
         && isAuthenticated()
-        && existing().candidateId == request.auth.uid;
+        && (existing().candidateId == request.auth.uid || isAdmin());
     }
 
     match /alerts/{alertId} {
-      allow get: if isValidId(alertId) && isAuthenticated() && existing().userId == request.auth.uid;
-      allow list: if isAuthenticated() && existing().userId == request.auth.uid;
+      allow get: if isValidId(alertId) && isAuthenticated() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isAuthenticated() && (existing().userId == request.auth.uid || isAdmin());
       allow create: if isValidId(alertId)
         && isAuthenticated()
         && incoming().userId == request.auth.uid
@@ -412,19 +497,20 @@ service cloud.firestore {
         && isValidAlert(incoming());
       allow update: if isValidId(alertId)
         && isAuthenticated()
+        && isValidAlert(incoming())
         && existing().userId == request.auth.uid
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && isValidAlert(incoming());
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'keyword', 'city', 'country', 'frequency', 'active', 'lastSentAt', 'updatedAt']);
       allow delete: if isValidId(alertId)
         && isAuthenticated()
-        && existing().userId == request.auth.uid;
+        && (existing().userId == request.auth.uid || isAdmin());
     }
 
     match /notifications/{notificationId} {
-      allow get: if isValidId(notificationId) && isAuthenticated() && existing().userId == request.auth.uid;
-      allow list: if isAuthenticated() && existing().userId == request.auth.uid;
+      allow get: if isValidId(notificationId) && isAuthenticated() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isAuthenticated() && (existing().userId == request.auth.uid || isAdmin());
       allow create: if isValidId(notificationId)
         && isAuthenticated()
         && incoming().senderId == request.auth.uid
@@ -433,20 +519,21 @@ service cloud.firestore {
         && isValidNotification(incoming());
       allow update: if isValidId(notificationId)
         && isAuthenticated()
+        && isValidNotification(incoming())
         && existing().userId == request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
         && incoming().read is bool;
       allow delete: if isValidId(notificationId)
         && isAuthenticated()
-        && existing().userId == request.auth.uid;
+        && (existing().userId == request.auth.uid || isAdmin());
     }
 
     match /messages/{messageId} {
       allow get: if isValidId(messageId)
         && isAuthenticated()
-        && (existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid);
+        && (existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid || isAdmin());
       allow list: if isAuthenticated()
-        && (existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid);
+        && (existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid || isAdmin());
       allow create: if isValidId(messageId)
         && isAuthenticated()
         && incoming().senderId == request.auth.uid
@@ -455,12 +542,13 @@ service cloud.firestore {
         && isValidMessage(incoming());
       allow update: if isValidId(messageId)
         && isAuthenticated()
+        && isValidMessage(incoming())
         && existing().recipientId == request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
         && incoming().read is bool;
       allow delete: if isValidId(messageId)
         && isAuthenticated()
-        && existing().senderId == request.auth.uid;
+        && (existing().senderId == request.auth.uid || isAdmin());
     }
 
     match /reviews/{reviewId} {
@@ -473,20 +561,21 @@ service cloud.firestore {
         && isValidReview(incoming());
       allow update: if isValidId(reviewId)
         && isAuthenticated()
+        && isValidReview(incoming())
         && existing().authorId == request.auth.uid
         && incoming().authorId == existing().authorId
         && incoming().targetId == existing().targetId
         && incoming().targetType == existing().targetType
         && incoming().createdAt == existing().createdAt
-        && isValidReview(incoming());
+        && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment']);
       allow delete: if isValidId(reviewId)
         && isAuthenticated()
-        && existing().authorId == request.auth.uid;
+        && (existing().authorId == request.auth.uid || isAdmin());
     }
 
     match /subscriptions/{userId} {
-      allow get: if isValidId(userId) && isOwner(userId);
-      allow list: if isOwner(userId);
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
       allow create: if isValidId(userId)
         && isOwner(userId)
         && incoming().planId == 'free'
@@ -495,8 +584,8 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && isValidSubscription(incoming(), userId);
-      allow update: if false;
-      allow delete: if false;
+      allow update: if isAdmin() && isValidSubscription(incoming(), userId);
+      allow delete: if isAdmin();
     }
   }
 }

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, ReactNode } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef, ReactNode } from 'react';
 import {
   User,
   onAuthStateChanged,
@@ -16,13 +16,14 @@ import {
   UserRole,
   getUserRecord,
   ensureUserRecord,
-  updateUserRecord,
   listUserNotifications,
 } from '../services/firestoreService';
+import { apiGetAuthed } from '../services/apiClient';
 
 interface AuthContextType {
   firebaseUser: User | null;
   userProfile: UserProfileRecord | null;
+  isAdmin: boolean;
   loading: boolean;
   unreadNotificationsCount: number;
   refreshProfile: () => Promise<void>;
@@ -40,7 +41,6 @@ interface AuthContextType {
   }) => Promise<UserProfileRecord>;
   resetPassword: (email: string) => Promise<void>;
   resendVerificationEmail: () => Promise<void>;
-  switchRole: (role: UserRole) => Promise<void>;
   logout: () => Promise<void>;
   getIdToken: () => Promise<string | null>;
 }
@@ -50,26 +50,40 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfileRecord | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
+  const pendingRoleRef = useRef<UserRole | null>(null);
 
   const loadProfileAndCounts = useCallback(async (user: User | null) => {
     if (!user) {
       setUserProfile(null);
+      setIsAdmin(false);
       setUnreadNotificationsCount(0);
       return;
     }
     try {
       let profile = await getUserRecord(user.uid);
       if (!profile) {
+        const assignedRole = pendingRoleRef.current || 'candidate';
         profile = await ensureUserRecord({
           uid: user.uid,
           email: user.email || '',
           displayName: user.displayName || user.email?.split('@')[0] || 'Utilisateur',
-          role: 'candidate',
+          role: assignedRole,
         });
       }
       setUserProfile(profile);
+
+      // Le statut administrateur provient uniquement du serveur après vérification du jeton Firebase
+      try {
+        const token = await user.getIdToken();
+        const session = await apiGetAuthed<{ isAdmin?: boolean }>('/api/auth/session', token);
+        setIsAdmin(Boolean(session.isAdmin));
+      } catch {
+        setIsAdmin(false);
+      }
+
       const notifs = await listUserNotifications(user.uid);
       setUnreadNotificationsCount(notifs.filter((n) => !n.read).length);
     } catch (err) {
@@ -99,20 +113,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const notifs = await listUserNotifications(auth.currentUser.uid);
       setUnreadNotificationsCount(notifs.filter((n) => !n.read).length);
     } catch {
-      // Ignore transient errors
+      // Ignorer erreurs transitoires
     }
   }, []);
 
   const signInWithGoogle = async (preferredRole: UserRole = 'candidate') => {
-    const cred = await signInWithPopup(auth, googleProvider);
-    const profile = await ensureUserRecord({
-      uid: cred.user.uid,
-      email: cred.user.email || '',
-      displayName: cred.user.displayName || cred.user.email?.split('@')[0] || 'Utilisateur',
-      role: preferredRole,
-    });
-    setUserProfile(profile);
-    return profile;
+    pendingRoleRef.current = preferredRole;
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const profile = await ensureUserRecord({
+        uid: cred.user.uid,
+        email: cred.user.email || '',
+        displayName: cred.user.displayName || cred.user.email?.split('@')[0] || 'Utilisateur',
+        role: preferredRole,
+      });
+      setUserProfile(profile);
+      return profile;
+    } finally {
+      pendingRoleRef.current = null;
+    }
   };
 
   const loginWithEmail = async (email: string, password: string) => {
@@ -128,24 +147,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     country?: string;
     phone?: string;
   }) => {
-    const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
-    await updateProfile(cred.user, { displayName: params.displayName.trim() });
+    pendingRoleRef.current = params.role;
     try {
-      await sendEmailVerification(cred.user);
-    } catch {
-      // Ne pas bloquer l'inscription si la limite d'envoi email est atteinte
+      const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
+      await updateProfile(cred.user, { displayName: params.displayName.trim() });
+      try {
+        await sendEmailVerification(cred.user);
+      } catch {
+        // Ne pas bloquer l'inscription si la limite d'envoi email est atteinte
+      }
+      const profile = await ensureUserRecord({
+        uid: cred.user.uid,
+        email: cred.user.email || params.email.trim(),
+        displayName: params.displayName.trim(),
+        role: params.role,
+        city: params.city,
+        country: params.country,
+        phone: params.phone,
+      });
+      setUserProfile(profile);
+      return profile;
+    } finally {
+      pendingRoleRef.current = null;
     }
-    const profile = await ensureUserRecord({
-      uid: cred.user.uid,
-      email: cred.user.email || params.email.trim(),
-      displayName: params.displayName.trim(),
-      role: params.role,
-      city: params.city,
-      country: params.country,
-      phone: params.phone,
-    });
-    setUserProfile(profile);
-    return profile;
   };
 
   const resetPassword = async (email: string) => {
@@ -158,15 +182,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const switchRole = async (role: UserRole) => {
-    if (!auth.currentUser) return;
-    await updateUserRecord(auth.currentUser.uid, { role });
-    await refreshProfile();
-  };
-
   const logout = async () => {
     await signOut(auth);
     setUserProfile(null);
+    setIsAdmin(false);
     setUnreadNotificationsCount(0);
   };
 
@@ -180,6 +199,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         firebaseUser,
         userProfile,
+        isAdmin,
         loading,
         unreadNotificationsCount,
         refreshProfile,
@@ -189,7 +209,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         registerWithEmail,
         resetPassword,
         resendVerificationEmail,
-        switchRole,
         logout,
         getIdToken,
       }}

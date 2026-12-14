@@ -9,6 +9,11 @@ import { initializeApp, getApps } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import Stripe from 'stripe';
 import nodemailer from 'nodemailer';
+import {
+  validateUploadedDocumentPayload,
+  computeServerIsAdmin,
+  getAdminEmailAllowlist,
+} from './server/security';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -40,6 +45,7 @@ interface AuthedRequest extends Request {
     uid: string;
     email?: string;
     emailVerified?: boolean;
+    isAdmin: boolean;
   };
 }
 
@@ -163,6 +169,7 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
       uid: decoded.uid,
       email: decoded.email,
       emailVerified: decoded.email_verified,
+      isAdmin: computeServerIsAdmin(decoded),
     };
     return next();
   } catch (err) {
@@ -171,6 +178,15 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
       error: 'Session invalide ou expirée. Veuillez vous reconnecter.',
     });
   }
+}
+
+function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (!req.authUser?.isAdmin) {
+    return res.status(403).json({
+      error: 'Accès réservé aux administrateurs vérifiés.',
+    });
+  }
+  return next();
 }
 
 function sanitizeInputText(input: unknown, maxLen: number): string {
@@ -308,6 +324,58 @@ async function startServer() {
           process.env.GOOGLE_MAPS_PLATFORM_KEY !== 'YOUR_API_KEY'
       ),
       firebaseProjectId: fbConfig?.projectId || null,
+    });
+  });
+
+  // --- SERVER-VERIFIED SESSION & ADMIN ---
+  app.get('/api/auth/session', requireAuth, (req: AuthedRequest, res: Response) => {
+    return res.json({
+      uid: req.authUser!.uid,
+      email: req.authUser!.email || null,
+      emailVerified: Boolean(req.authUser!.emailVerified),
+      isAdmin: Boolean(req.authUser!.isAdmin),
+    });
+  });
+
+  app.get('/api/admin/overview', requireAuth, requireAdmin, (_req: AuthedRequest, res: Response) => {
+    return res.json({
+      ok: true,
+      firebaseProjectId: fbConfig?.projectId || null,
+      firestoreDatabaseId: fbConfig?.firestoreDatabaseId || '(default)',
+      storageBucket: (fbConfig as { storageBucket?: string } | null)?.storageBucket || null,
+      geminiConfigured: Boolean(getGeminiClient()),
+      stripeConfigured: Boolean(getStripeClient()),
+      stripeWebhookConfigured: Boolean(process.env.STRIPE_WEBHOOK_SECRET?.trim()),
+      emailConfigured: isEmailConfigured(),
+      mapsConfigured: Boolean(
+        process.env.GOOGLE_MAPS_PLATFORM_KEY?.trim() &&
+          process.env.GOOGLE_MAPS_PLATFORM_KEY !== 'YOUR_API_KEY'
+      ),
+      adminAllowlistCount: getAdminEmailAllowlist().size,
+    });
+  });
+
+  // --- SERVER-SIDE DOCUMENT / CV VALIDATION ---
+  const docLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 30 });
+  app.post('/api/documents/validate', requireAuth, docLimiter, (req: AuthedRequest, res: Response) => {
+    const result = validateUploadedDocumentPayload({
+      uid: req.authUser!.uid,
+      fileName: req.body?.fileName,
+      mimeType: req.body?.mimeType,
+      sizeBytes: req.body?.sizeBytes,
+      magicBase64: req.body?.magicBase64,
+      scope: req.body?.scope,
+      recruiterId: req.body?.recruiterId,
+    });
+
+    if (!result.valid) {
+      return res.status(400).json({ error: result.error || 'Fichier non valide.' });
+    }
+
+    return res.json({
+      valid: true,
+      sanitizedName: result.sanitizedName,
+      storagePath: result.storagePath,
     });
   });
 

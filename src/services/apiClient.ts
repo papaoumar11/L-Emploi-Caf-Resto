@@ -30,6 +30,18 @@ export async function apiGet<T>(path: string): Promise<T> {
   return parseResponse<T>(res);
 }
 
+export async function apiGetAuthed<T>(path: string, token: string | null): Promise<T> {
+  if (!token) {
+    throw new Error('Authentification requise.');
+  }
+  const res = await fetch(path, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  return parseResponse<T>(res);
+}
+
 export async function apiPostPublic<T>(path: string, body: Record<string, unknown>): Promise<T> {
   const res = await fetch(path, {
     method: 'POST',

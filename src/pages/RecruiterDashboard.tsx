@@ -18,6 +18,7 @@ import {
   PauseCircle,
   PlayCircle,
   Search,
+  Download,
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
@@ -53,6 +54,7 @@ import {
   formatRelativeDateFr,
 } from '../services/firestoreService';
 import { apiPostAuthed } from '../services/apiClient';
+import { getProtectedDocumentDownloadUrl } from '../services/storageService';
 
 type RecruiterTab = 'offres' | 'candidatures' | 'cvtheque' | 'entreprise';
 
@@ -73,7 +75,7 @@ export default function RecruiterDashboard() {
   });
 
   const { addToast } = useToast();
-  const { firebaseUser, userProfile, getIdToken } = useAuth();
+  const { firebaseUser, userProfile, isAdmin, getIdToken } = useAuth();
 
   const [activeTab, setActiveTab] = useState<RecruiterTab>('offres');
   const [loading, setLoading] = useState(true);
@@ -594,13 +596,21 @@ export default function RecruiterDashboard() {
                           <div className="flex flex-wrap items-center gap-2">
                             <select
                               value={app.status}
+                              disabled={!isAdmin && (app.status === 'Acceptée' || app.status === 'Refusée')}
                               onChange={async (e) => {
-                                const next = e.target.value as ApplicationStatus;
-                                await updateApplicationStatus(app, next);
-                                setApplications(await listRecruiterApplications(firebaseUser.uid));
-                                addToast(`Statut mis à jour : ${next}`, 'success');
+                                try {
+                                  const next = e.target.value as ApplicationStatus;
+                                  await updateApplicationStatus(app, next);
+                                  setApplications(await listRecruiterApplications(firebaseUser.uid));
+                                  addToast(`Statut mis à jour : ${next}`, 'success');
+                                } catch (err) {
+                                  addToast(
+                                    err instanceof Error ? err.message : 'Transition de statut non autorisée.',
+                                    'error'
+                                  );
+                                }
                               }}
-                              className="px-3 py-1.5 bg-dark-50 dark:bg-dark-900 border border-dark-200 dark:border-dark-700 rounded-md text-xs font-semibold text-dark-900 dark:text-white cursor-pointer"
+                              className="px-3 py-1.5 bg-dark-50 dark:bg-dark-900 border border-dark-200 dark:border-dark-700 rounded-md text-xs font-semibold text-dark-900 dark:text-white cursor-pointer disabled:opacity-60"
                             >
                               {PIPELINE_STATUSES.map((st) => (
                                 <option key={st} value={st}>
@@ -608,6 +618,30 @@ export default function RecruiterDashboard() {
                                 </option>
                               ))}
                             </select>
+
+                            {app.cvStoragePath && (
+                              <button
+                                onClick={async () => {
+                                  try {
+                                    const url = await getProtectedDocumentDownloadUrl(app.cvStoragePath);
+                                    const a = document.createElement('a');
+                                    a.href = url;
+                                    a.target = '_blank';
+                                    a.rel = 'noopener noreferrer';
+                                    a.download = app.cvFileName || 'cv.pdf';
+                                    a.click();
+                                  } catch (err) {
+                                    addToast(
+                                      err instanceof Error ? err.message : 'Accès au CV refusé ou indisponible.',
+                                      'error'
+                                    );
+                                  }
+                                }}
+                                className="px-3 py-1.5 border border-dark-200 dark:border-dark-700 hover:border-primary-500 rounded-md text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5" /> CV
+                              </button>
+                            )}
 
                             <button
                               onClick={() =>

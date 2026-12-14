@@ -7,10 +7,15 @@ import { UserRole } from '../services/firestoreService';
 interface ProtectedRouteProps {
   children: React.ReactNode;
   requiredRole?: UserRole;
+  requireAdmin?: boolean;
 }
 
-export default function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) {
-  const { firebaseUser, userProfile, loading } = useAuth();
+export default function ProtectedRoute({
+  children,
+  requiredRole,
+  requireAdmin = false,
+}: ProtectedRouteProps) {
+  const { firebaseUser, userProfile, isAdmin, loading } = useAuth();
   const location = useLocation();
 
   if (loading) {
@@ -28,7 +33,12 @@ export default function ProtectedRoute({ children, requiredRole }: ProtectedRout
     return <Navigate to="/login" state={{ from: location.pathname }} replace />;
   }
 
-  if (requiredRole && userProfile && userProfile.role !== requiredRole) {
+  if (requireAdmin && !isAdmin) {
+    const redirectPath = userProfile?.role === 'recruiter' ? '/companies' : '/candidates';
+    return <Navigate to={redirectPath} replace />;
+  }
+
+  if (requiredRole && !isAdmin && userProfile && userProfile.role !== requiredRole) {
     const redirectPath = userProfile.role === 'recruiter' ? '/companies' : '/candidates';
     return <Navigate to={redirectPath} replace />;
   }
