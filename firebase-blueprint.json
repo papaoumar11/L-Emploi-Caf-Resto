@@ -1,0 +1,306 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Compte utilisateur privé avec informations de contact, rôle et forfait.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "displayName": { "type": "string" },
+        "phone": { "type": "string" },
+        "role": { "type": "string", "enum": ["candidate", "recruiter"] },
+        "city": { "type": "string" },
+        "country": { "type": "string" },
+        "planId": { "type": "string", "enum": ["free", "pro", "premium"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "planId", "createdAt", "updatedAt"]
+    },
+    "CandidateProfile": {
+      "title": "CandidateProfile",
+      "description": "Profil professionnel candidat visible par les recruteurs sans données de contact privées.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "jobTitle": { "type": "string" },
+        "bio": { "type": "string" },
+        "city": { "type": "string" },
+        "country": { "type": "string" },
+        "experienceYears": { "type": "number" },
+        "skills": { "type": "array", "items": { "type": "string" } },
+        "cvFileName": { "type": "string" },
+        "cvSummary": { "type": "string" },
+        "openToWork": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "jobTitle", "city", "country", "skills", "openToWork", "createdAt", "updatedAt"]
+    },
+    "Company": {
+      "title": "Company",
+      "description": "Fiche établissement ou entreprise recruteuse.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "name": { "type": "string" },
+        "sector": { "type": "string" },
+        "city": { "type": "string" },
+        "country": { "type": "string" },
+        "size": { "type": "string" },
+        "description": { "type": "string" },
+        "website": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "sector", "city", "country", "createdAt", "updatedAt"]
+    },
+    "Job": {
+      "title": "Job",
+      "description": "Offre d'emploi hôtellerie, café et restauration.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "companyId": { "type": "string" },
+        "companyName": { "type": "string" },
+        "recruiterId": { "type": "string" },
+        "description": { "type": "string" },
+        "requirements": { "type": "string" },
+        "sector": { "type": "string" },
+        "establishmentType": { "type": "string" },
+        "city": { "type": "string" },
+        "country": { "type": "string" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "contractType": { "type": "string", "enum": ["CDI", "CDD", "Stage", "Freelance", "Saisonnier"] },
+        "workSchedule": { "type": "string" },
+        "experienceLevel": { "type": "string" },
+        "salaryMin": { "type": "number" },
+        "salaryMax": { "type": "number" },
+        "salaryDisplay": { "type": "string" },
+        "currency": { "type": "string" },
+        "status": { "type": "string", "enum": ["published", "draft", "closed"] },
+        "urgent": { "type": "boolean" },
+        "sponsored": { "type": "boolean" },
+        "views": { "type": "number" },
+        "deadline": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title", "companyId", "companyName", "recruiterId", "description", "sector",
+        "establishmentType", "city", "country", "lat", "lng", "contractType",
+        "workSchedule", "experienceLevel", "salaryMin", "salaryMax", "salaryDisplay",
+        "currency", "status", "urgent", "sponsored", "views", "createdAt", "updatedAt"
+      ]
+    },
+    "Application": {
+      "title": "Application",
+      "description": "Candidature envoyée par un candidat pour une offre.",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string" },
+        "jobTitle": { "type": "string" },
+        "companyId": { "type": "string" },
+        "companyName": { "type": "string" },
+        "recruiterId": { "type": "string" },
+        "candidateId": { "type": "string" },
+        "candidateName": { "type": "string" },
+        "coverLetter": { "type": "string" },
+        "cvFileName": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["Nouvelle", "En cours d'examen", "Présélectionnée", "Entretien", "Acceptée", "Refusée"]
+        },
+        "statusHistory": { "type": "array", "items": { "type": "object" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "jobId", "jobTitle", "companyId", "companyName", "recruiterId",
+        "candidateId", "candidateName", "coverLetter", "status", "statusHistory",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "FavoriteJob": {
+      "title": "FavoriteJob",
+      "description": "Offre d'emploi sauvegardée dans les favoris d'un utilisateur.",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string" },
+        "title": { "type": "string" },
+        "companyName": { "type": "string" },
+        "city": { "type": "string" },
+        "country": { "type": "string" },
+        "salaryDisplay": { "type": "string" },
+        "contractType": { "type": "string" },
+        "workSchedule": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["jobId", "title", "companyName", "city", "country", "salaryDisplay", "contractType", "createdAt"]
+    },
+    "FollowingCompany": {
+      "title": "FollowingCompany",
+      "description": "Entreprise suivie par un candidat.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "companyName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "companyName", "createdAt"]
+    },
+    "UserDocument": {
+      "title": "UserDocument",
+      "description": "Métadonnées et extrait de CV ou document candidat.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "docType": { "type": "string", "enum": ["cv", "cover_letter", "certificate"] },
+        "mimeType": { "type": "string" },
+        "sizeBytes": { "type": "number" },
+        "contentText": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "docType", "mimeType", "sizeBytes", "createdAt", "updatedAt"]
+    },
+    "JobAlert": {
+      "title": "JobAlert",
+      "description": "Alerte emploi personnalisée.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "keyword": { "type": "string" },
+        "city": { "type": "string" },
+        "country": { "type": "string" },
+        "frequency": { "type": "string", "enum": ["Immédiate", "Quotidienne", "Hebdomadaire"] },
+        "active": { "type": "boolean" },
+        "unsubscribeToken": { "type": "string" },
+        "lastSentAt": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "keyword", "city", "country", "frequency", "active", "unsubscribeToken", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Notification applicative destinée à un utilisateur.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "type": { "type": "string", "enum": ["application", "message", "alert", "system"] },
+        "read": { "type": "boolean" },
+        "link": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "senderId", "title", "message", "type", "read", "link", "createdAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Message direct entre recruteur et candidat.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "recipientId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "recipientName": { "type": "string" },
+        "jobId": { "type": "string" },
+        "body": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "recipientId", "senderName", "recipientName", "body", "read", "createdAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Avis et évaluation sur une entreprise ou un candidat.",
+      "type": "object",
+      "properties": {
+        "targetType": { "type": "string", "enum": ["company", "candidate"] },
+        "targetId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorRole": { "type": "string" },
+        "rating": { "type": "number" },
+        "comment": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetType", "targetId", "authorId", "authorName", "authorRole", "rating", "comment", "createdAt"]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "Statut d'abonnement d'un recruteur.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "planId": { "type": "string", "enum": ["free", "pro", "premium"] },
+        "status": { "type": "string", "enum": ["active", "pending", "canceled"] },
+        "offerLimit": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "planId", "status", "offerLimit", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Données privées de compte utilisateur."
+    },
+    "/candidateProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/CandidateProfile" },
+      "description": "Profil public candidat pour la CVthèque."
+    },
+    "/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/Company" },
+      "description": "Fiches d'entreprises."
+    },
+    "/jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/Job" },
+      "description": "Offres d'emploi publiées et brouillons des recruteurs."
+    },
+    "/applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/Application" },
+      "description": "Candidatures aux offres."
+    },
+    "/users/{userId}/favorites/{jobId}": {
+      "schema": { "$ref": "#/entities/FavoriteJob" },
+      "description": "Offres favorites de l'utilisateur."
+    },
+    "/users/{userId}/followingCompanies/{companyId}": {
+      "schema": { "$ref": "#/entities/FollowingCompany" },
+      "description": "Entreprises suivies par l'utilisateur."
+    },
+    "/users/{userId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/UserDocument" },
+      "description": "CV et documents du candidat."
+    },
+    "/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/JobAlert" },
+      "description": "Alertes emploi des utilisateurs."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Notifications in-app."
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Messages entre recruteurs et candidats."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Évaluations des entreprises et des candidats."
+    },
+    "/subscriptions/{userId}": {
+      "schema": { "$ref": "#/entities/Subscription" },
+      "description": "Abonnements recruteurs."
+    }
+  }
+}

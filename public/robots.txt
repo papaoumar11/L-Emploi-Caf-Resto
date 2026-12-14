@@ -1,0 +1,18 @@
+User-agent: *
+Allow: /
+Allow: /jobs
+Allow: /about
+Allow: /contact
+Allow: /pricing
+Allow: /faq
+Allow: /terms
+Allow: /privacy
+Allow: /cookies
+
+Disallow: /candidates
+Disallow: /companies
+Disallow: /login
+Disallow: /forgot-password
+Disallow: /create-profile
+Disallow: /candidate-profile
+Disallow: /api/

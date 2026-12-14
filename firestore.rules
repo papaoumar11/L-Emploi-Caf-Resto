@@ -1,0 +1,502 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Verrouillage global par défaut
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Fonctions utilitaires
+    function isAuthenticated() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && !id.matches('.*[/\\\\].*');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isNonEmptyStr(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptionalStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    // 3. Validateurs d'entités
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'planId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'phone', 'role', 'city', 'country', 'planId', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && isNonEmptyStr(data.email, 200)
+        && isNonEmptyStr(data.displayName, 120)
+        && (!('phone' in data) || isOptionalStr(data.phone, 40))
+        && (!('city' in data) || isOptionalStr(data.city, 100))
+        && (!('country' in data) || isOptionalStr(data.country, 100))
+        && data.role in ['candidate', 'recruiter']
+        && data.planId in ['free', 'pro', 'premium']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCandidateProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'jobTitle', 'city', 'country', 'skills', 'openToWork', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'jobTitle', 'bio', 'city', 'country', 'experienceYears', 'skills', 'cvFileName', 'cvSummary', 'openToWork', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && isNonEmptyStr(data.displayName, 120)
+        && isOptionalStr(data.jobTitle, 120)
+        && (!('bio' in data) || isOptionalStr(data.bio, 4000))
+        && isOptionalStr(data.city, 100)
+        && isOptionalStr(data.country, 100)
+        && (!('experienceYears' in data) || (data.experienceYears is number && data.experienceYears >= 0 && data.experienceYears <= 70))
+        && data.skills is list && data.skills.size() <= 40
+        && (!('cvFileName' in data) || isOptionalStr(data.cvFileName, 200))
+        && (!('cvSummary' in data) || isOptionalStr(data.cvSummary, 10000))
+        && data.openToWork is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCompany(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'sector', 'city', 'country', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'sector', 'city', 'country', 'size', 'description', 'website', 'createdAt', 'updatedAt'])
+        && isNonEmptyStr(data.ownerId, 128)
+        && isNonEmptyStr(data.name, 160)
+        && isOptionalStr(data.sector, 100)
+        && isOptionalStr(data.city, 100)
+        && isOptionalStr(data.country, 100)
+        && (!('size' in data) || isOptionalStr(data.size, 60))
+        && (!('description' in data) || isOptionalStr(data.description, 5000))
+        && (!('website' in data) || isOptionalStr(data.website, 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidJob(data) {
+      return data.keys().hasAll([
+          'title', 'companyId', 'companyName', 'recruiterId', 'description', 'sector',
+          'establishmentType', 'city', 'country', 'lat', 'lng', 'contractType',
+          'workSchedule', 'experienceLevel', 'salaryMin', 'salaryMax', 'salaryDisplay',
+          'currency', 'status', 'urgent', 'sponsored', 'views', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'companyId', 'companyName', 'recruiterId', 'description', 'requirements',
+          'sector', 'establishmentType', 'city', 'country', 'lat', 'lng', 'contractType',
+          'workSchedule', 'experienceLevel', 'salaryMin', 'salaryMax', 'salaryDisplay',
+          'currency', 'status', 'urgent', 'sponsored', 'views', 'deadline', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(data.title, 180)
+        && isNonEmptyStr(data.companyId, 128)
+        && isNonEmptyStr(data.companyName, 160)
+        && isNonEmptyStr(data.recruiterId, 128)
+        && isNonEmptyStr(data.description, 10000)
+        && (!('requirements' in data) || isOptionalStr(data.requirements, 5000))
+        && isNonEmptyStr(data.sector, 100)
+        && isNonEmptyStr(data.establishmentType, 100)
+        && isNonEmptyStr(data.city, 100)
+        && isNonEmptyStr(data.country, 100)
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.contractType in ['CDI', 'CDD', 'Stage', 'Freelance', 'Saisonnier']
+        && isNonEmptyStr(data.workSchedule, 60)
+        && isNonEmptyStr(data.experienceLevel, 60)
+        && data.salaryMin is number && data.salaryMin >= 0 && data.salaryMin <= 1000000
+        && data.salaryMax is number && data.salaryMax >= data.salaryMin && data.salaryMax <= 1000000
+        && isNonEmptyStr(data.salaryDisplay, 100)
+        && isNonEmptyStr(data.currency, 10)
+        && data.status in ['published', 'draft', 'closed']
+        && data.urgent is bool
+        && data.sponsored is bool
+        && data.views is number && data.views >= 0
+        && (!('deadline' in data) || isOptionalStr(data.deadline, 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApplication(data) {
+      return data.keys().hasAll([
+          'jobId', 'jobTitle', 'companyId', 'companyName', 'recruiterId',
+          'candidateId', 'candidateName', 'coverLetter', 'status', 'statusHistory',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'jobId', 'jobTitle', 'companyId', 'companyName', 'recruiterId',
+          'candidateId', 'candidateName', 'coverLetter', 'cvFileName', 'status',
+          'statusHistory', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(data.jobId, 128)
+        && isNonEmptyStr(data.jobTitle, 180)
+        && isNonEmptyStr(data.companyId, 128)
+        && isNonEmptyStr(data.companyName, 160)
+        && isNonEmptyStr(data.recruiterId, 128)
+        && isNonEmptyStr(data.candidateId, 128)
+        && isNonEmptyStr(data.candidateName, 120)
+        && isOptionalStr(data.coverLetter, 8000)
+        && (!('cvFileName' in data) || isOptionalStr(data.cvFileName, 200))
+        && data.status in ['Nouvelle', 'En cours d\'examen', 'Présélectionnée', 'Entretien', 'Acceptée', 'Refusée']
+        && data.statusHistory is list && data.statusHistory.size() <= 25
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFavorite(data) {
+      return data.keys().hasAll(['jobId', 'title', 'companyName', 'city', 'country', 'salaryDisplay', 'contractType', 'createdAt'])
+        && data.keys().hasOnly(['jobId', 'title', 'companyName', 'city', 'country', 'salaryDisplay', 'contractType', 'workSchedule', 'createdAt'])
+        && isNonEmptyStr(data.jobId, 128)
+        && isNonEmptyStr(data.title, 180)
+        && isNonEmptyStr(data.companyName, 160)
+        && isNonEmptyStr(data.city, 100)
+        && isNonEmptyStr(data.country, 100)
+        && isNonEmptyStr(data.salaryDisplay, 100)
+        && isNonEmptyStr(data.contractType, 60)
+        && (!('workSchedule' in data) || isOptionalStr(data.workSchedule, 60))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDocument(data) {
+      return data.keys().hasAll(['name', 'docType', 'mimeType', 'sizeBytes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'docType', 'mimeType', 'sizeBytes', 'contentText', 'createdAt', 'updatedAt'])
+        && isNonEmptyStr(data.name, 200)
+        && data.docType in ['cv', 'cover_letter', 'certificate']
+        && isNonEmptyStr(data.mimeType, 120)
+        && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 10485760
+        && (!('contentText' in data) || isOptionalStr(data.contentText, 25000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAlert(data) {
+      return data.keys().hasAll(['userId', 'email', 'keyword', 'city', 'country', 'frequency', 'active', 'unsubscribeToken', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'email', 'keyword', 'city', 'country', 'frequency', 'active', 'unsubscribeToken', 'lastSentAt', 'createdAt', 'updatedAt'])
+        && isNonEmptyStr(data.userId, 128)
+        && isNonEmptyStr(data.email, 200)
+        && isNonEmptyStr(data.keyword, 160)
+        && isOptionalStr(data.city, 100)
+        && isOptionalStr(data.country, 100)
+        && data.frequency in ['Immédiate', 'Quotidienne', 'Hebdomadaire']
+        && data.active is bool
+        && isNonEmptyStr(data.unsubscribeToken, 128)
+        && (!('lastSentAt' in data) || isOptionalStr(data.lastSentAt, 60))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['userId', 'senderId', 'title', 'message', 'type', 'read', 'link', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'senderId', 'title', 'message', 'type', 'read', 'link', 'createdAt'])
+        && isNonEmptyStr(data.userId, 128)
+        && isNonEmptyStr(data.senderId, 128)
+        && isNonEmptyStr(data.title, 180)
+        && isNonEmptyStr(data.message, 2000)
+        && data.type in ['application', 'message', 'alert', 'system']
+        && data.read is bool
+        && isOptionalStr(data.link, 300)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll(['senderId', 'recipientId', 'senderName', 'recipientName', 'body', 'read', 'createdAt'])
+        && data.keys().hasOnly(['senderId', 'recipientId', 'senderName', 'recipientName', 'jobId', 'body', 'read', 'createdAt'])
+        && isNonEmptyStr(data.senderId, 128)
+        && isNonEmptyStr(data.recipientId, 128)
+        && isNonEmptyStr(data.senderName, 120)
+        && isNonEmptyStr(data.recipientName, 120)
+        && (!('jobId' in data) || isOptionalStr(data.jobId, 128))
+        && isNonEmptyStr(data.body, 4000)
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['targetType', 'targetId', 'authorId', 'authorName', 'authorRole', 'rating', 'comment', 'createdAt'])
+        && data.keys().hasOnly(['targetType', 'targetId', 'authorId', 'authorName', 'authorRole', 'rating', 'comment', 'createdAt'])
+        && data.targetType in ['company', 'candidate']
+        && isNonEmptyStr(data.targetId, 128)
+        && isNonEmptyStr(data.authorId, 128)
+        && isNonEmptyStr(data.authorName, 120)
+        && isNonEmptyStr(data.authorRole, 80)
+        && data.rating is number && data.rating >= 1 && data.rating <= 5
+        && isNonEmptyStr(data.comment, 2000)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSubscription(data, userId) {
+      return data.keys().hasAll(['userId', 'planId', 'status', 'offerLimit', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'planId', 'status', 'offerLimit', 'createdAt', 'updatedAt'])
+        && data.userId == userId
+        && data.planId in ['free', 'pro', 'premium']
+        && data.status in ['active', 'pending', 'canceled']
+        && data.offerLimit is number && data.offerLimit >= 0 && data.offerLimit <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 4. Règles par collection
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && incoming().planId == 'free'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isValidUser(incoming(), userId);
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().planId == existing().planId
+        && incoming().updatedAt == request.time
+        && isValidUser(incoming(), userId);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /favorites/{jobId} {
+        allow get: if isValidId(userId) && isValidId(jobId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(jobId)
+          && isOwner(userId)
+          && incoming().jobId == jobId
+          && incoming().createdAt == request.time
+          && isValidFavorite(incoming());
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(jobId) && isOwner(userId);
+      }
+
+      match /followingCompanies/{companyId} {
+        allow get: if isValidId(userId) && isValidId(companyId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(companyId)
+          && isOwner(userId)
+          && incoming().keys().hasAll(['companyId', 'companyName', 'createdAt'])
+          && incoming().keys().hasOnly(['companyId', 'companyName', 'createdAt'])
+          && incoming().companyId == companyId
+          && isNonEmptyStr(incoming().companyName, 160)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(companyId) && isOwner(userId);
+      }
+
+      match /documents/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(docId)
+          && isOwner(userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isValidDocument(incoming());
+        allow update: if isValidId(userId) && isValidId(docId)
+          && isOwner(userId)
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isValidDocument(incoming());
+        allow delete: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+      }
+    }
+
+    match /candidateProfiles/{userId} {
+      allow get: if isValidId(userId) && isAuthenticated();
+      allow list: if isAuthenticated();
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isValidCandidateProfile(incoming(), userId);
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidCandidateProfile(incoming(), userId);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    match /companies/{companyId} {
+      allow get: if isValidId(companyId);
+      allow list: if true;
+      allow create: if isValidId(companyId)
+        && isAuthenticated()
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isValidCompany(incoming());
+      allow update: if isValidId(companyId)
+        && isAuthenticated()
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidCompany(incoming());
+      allow delete: if isValidId(companyId)
+        && isAuthenticated()
+        && existing().ownerId == request.auth.uid;
+    }
+
+    match /jobs/{jobId} {
+      allow get: if isValidId(jobId) && (existing().status == 'published' || (isAuthenticated() && existing().recruiterId == request.auth.uid));
+      allow list: if existing().status == 'published' || (isAuthenticated() && existing().recruiterId == request.auth.uid);
+      allow create: if isValidId(jobId)
+        && isAuthenticated()
+        && incoming().recruiterId == request.auth.uid
+        && incoming().views == 0
+        && incoming().sponsored == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isValidJob(incoming());
+      allow update: if isValidId(jobId) && isAuthenticated() && (
+        (
+          existing().recruiterId == request.auth.uid
+          && incoming().recruiterId == existing().recruiterId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isValidJob(incoming())
+        ) || (
+          existing().status == 'published'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['views'])
+          && incoming().views == existing().views + 1
+        )
+      );
+      allow delete: if isValidId(jobId)
+        && isAuthenticated()
+        && existing().recruiterId == request.auth.uid;
+    }
+
+    match /applications/{applicationId} {
+      allow get: if isValidId(applicationId)
+        && isAuthenticated()
+        && (existing().candidateId == request.auth.uid || existing().recruiterId == request.auth.uid);
+      allow list: if isAuthenticated()
+        && (existing().candidateId == request.auth.uid || existing().recruiterId == request.auth.uid);
+      allow create: if isValidId(applicationId)
+        && isAuthenticated()
+        && incoming().candidateId == request.auth.uid
+        && incoming().status == 'Nouvelle'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isValidApplication(incoming());
+      allow update: if isValidId(applicationId)
+        && isAuthenticated()
+        && existing().recruiterId == request.auth.uid
+        && incoming().jobId == existing().jobId
+        && incoming().recruiterId == existing().recruiterId
+        && incoming().candidateId == existing().candidateId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidApplication(incoming());
+      allow delete: if isValidId(applicationId)
+        && isAuthenticated()
+        && existing().candidateId == request.auth.uid;
+    }
+
+    match /alerts/{alertId} {
+      allow get: if isValidId(alertId) && isAuthenticated() && existing().userId == request.auth.uid;
+      allow list: if isAuthenticated() && existing().userId == request.auth.uid;
+      allow create: if isValidId(alertId)
+        && isAuthenticated()
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isValidAlert(incoming());
+      allow update: if isValidId(alertId)
+        && isAuthenticated()
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidAlert(incoming());
+      allow delete: if isValidId(alertId)
+        && isAuthenticated()
+        && existing().userId == request.auth.uid;
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isAuthenticated() && existing().userId == request.auth.uid;
+      allow list: if isAuthenticated() && existing().userId == request.auth.uid;
+      allow create: if isValidId(notificationId)
+        && isAuthenticated()
+        && incoming().senderId == request.auth.uid
+        && incoming().read == false
+        && incoming().createdAt == request.time
+        && isValidNotification(incoming());
+      allow update: if isValidId(notificationId)
+        && isAuthenticated()
+        && existing().userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+        && incoming().read is bool;
+      allow delete: if isValidId(notificationId)
+        && isAuthenticated()
+        && existing().userId == request.auth.uid;
+    }
+
+    match /messages/{messageId} {
+      allow get: if isValidId(messageId)
+        && isAuthenticated()
+        && (existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid);
+      allow list: if isAuthenticated()
+        && (existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid);
+      allow create: if isValidId(messageId)
+        && isAuthenticated()
+        && incoming().senderId == request.auth.uid
+        && incoming().read == false
+        && incoming().createdAt == request.time
+        && isValidMessage(incoming());
+      allow update: if isValidId(messageId)
+        && isAuthenticated()
+        && existing().recipientId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+        && incoming().read is bool;
+      allow delete: if isValidId(messageId)
+        && isAuthenticated()
+        && existing().senderId == request.auth.uid;
+    }
+
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && (existing().targetType == 'company' || isAuthenticated());
+      allow list: if existing().targetType == 'company' || isAuthenticated();
+      allow create: if isValidId(reviewId)
+        && isAuthenticated()
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && isValidReview(incoming());
+      allow update: if isValidId(reviewId)
+        && isAuthenticated()
+        && existing().authorId == request.auth.uid
+        && incoming().authorId == existing().authorId
+        && incoming().targetId == existing().targetId
+        && incoming().targetType == existing().targetType
+        && incoming().createdAt == existing().createdAt
+        && isValidReview(incoming());
+      allow delete: if isValidId(reviewId)
+        && isAuthenticated()
+        && existing().authorId == request.auth.uid;
+    }
+
+    match /subscriptions/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && incoming().planId == 'free'
+        && incoming().status == 'active'
+        && incoming().offerLimit == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isValidSubscription(incoming(), userId);
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

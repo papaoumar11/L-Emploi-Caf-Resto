@@ -1,20 +1,44 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { motion } from 'framer-motion';
-import { Upload, Sparkles, Briefcase, MapPin, User, Mail, Lock, FileText, CheckCircle2 } from 'lucide-react';
+import { Upload, Sparkles, Briefcase, MapPin, User, Mail, Lock, FileText, CheckCircle2, Loader2, Building2, Chrome } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { usePageSEO } from '../hooks/usePageSEO';
+import { MOROCCO_CITIES, SUPPORTED_COUNTRIES } from '../data/moroccoLocations';
+import {
+  UserRole,
+  upsertCandidateProfile,
+  upsertCompany,
+  addUserDocument,
+} from '../services/firestoreService';
 
 export default function CreateProfile() {
+  usePageSEO({
+    title: 'Créer un compte & Profil',
+    description: "Inscrivez-vous gratuitement en tant que candidat ou recruteur dans l'hôtellerie et la restauration au Maroc.",
+    noIndex: true,
+  });
+
   const navigate = useNavigate();
+  const { registerWithEmail, signInWithGoogle } = useAuth();
+  const { addToast } = useToast();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [role, setRole] = useState<UserRole>('candidate');
   const [isDragOver, setIsDragOver] = useState(false);
   const [file, setFile] = useState<File | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [formData, setFormData] = useState({
     firstName: '',
     lastName: '',
     email: '',
     password: '',
-    job: '',
-    city: ''
+    job: 'Serveur / Serveuse',
+    companyName: '',
+    city: 'Casablanca',
+    country: 'Maroc',
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -29,269 +53,427 @@ export default function CreateProfile() {
         if (!value.trim()) error = 'Le nom est requis';
         break;
       case 'email':
-        if (!value) error = 'L\'email est requis';
-        else if (!/\S+@\S+\.\S+/.test(value)) error = 'L\'adresse email est invalide';
+        if (!value) error = "L'email est requis";
+        else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) error = "L'adresse email est invalide";
         break;
       case 'password':
         if (!value) error = 'Le mot de passe est requis';
-        else if (value.length < 8) error = 'Le mot de passe doit contenir au moins 8 caractères';
-        break;
-      case 'job':
-        if (!value) error = 'Veuillez sélectionner un métier';
+        else if (value.length < 8) error = 'Au moins 8 caractères requis';
         break;
       case 'city':
         if (!value.trim()) error = 'La ville est requise';
         break;
-      default:
+      case 'companyName':
+        if (role === 'recruiter' && !value.trim()) error = "Le nom de l'établissement est requis";
         break;
     }
-    setErrors(prev => ({ ...prev, [name]: error }));
+    setErrors((prev) => ({ ...prev, [name]: error }));
     return error === '';
   };
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
-    const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
-    validateField(name, value);
+  const handleFilePick = (picked: File | null) => {
+    if (!picked) return;
+    if (picked.size > 5 * 1024 * 1024) {
+      addToast('Le fichier ne doit pas dépasser 5 Mo.', 'error');
+      return;
+    }
+    setFile(picked);
   };
 
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragOver(true);
-  };
-
-  const handleDragLeave = () => {
-    setIsDragOver(false);
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragOver(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      setFile(e.dataTransfer.files[0]);
+  const handleGoogleSignUp = async () => {
+    setIsSubmitting(true);
+    try {
+      const user = await signInWithGoogle(role);
+      if (role === 'candidate') {
+        await upsertCandidateProfile(user.uid, {
+          displayName: user.displayName,
+          jobTitle: formData.job || 'Professionnel Café & Resto',
+          city: formData.city || 'Casablanca',
+          country: formData.country || 'Maroc',
+          skills: [],
+          openToWork: true,
+        });
+        navigate('/candidates');
+      } else {
+        await upsertCompany(user.uid, {
+          name: formData.companyName.trim() || `${user.displayName} Établissement`,
+          sector: 'Restauration & Hôtellerie',
+          city: formData.city || 'Casablanca',
+          country: formData.country || 'Maroc',
+        });
+        navigate('/companies');
+      }
+      addToast('Compte créé avec Google !', 'success');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "Échec de l'inscription Google.", 'error');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    let isValid = true;
-    Object.keys(formData).forEach(key => {
-      const fieldValid = validateField(key, formData[key as keyof typeof formData]);
-      if (!fieldValid) isValid = false;
-    });
+    const fieldsToCheck = ['firstName', 'lastName', 'email', 'password', 'city'];
+    if (role === 'recruiter') fieldsToCheck.push('companyName');
 
+    let isValid = true;
+    for (const key of fieldsToCheck) {
+      if (!validateField(key, formData[key as keyof typeof formData])) {
+        isValid = false;
+      }
+    }
     if (!isValid) return;
 
-    // Simulate API call and redirect
-    setTimeout(() => {
-      navigate('/candidates');
-    }, 500);
+    setIsSubmitting(true);
+    try {
+      const displayName = `${formData.firstName.trim()} ${formData.lastName.trim()}`;
+      const user = await registerWithEmail({
+        email: formData.email,
+        password: formData.password,
+        displayName,
+        role,
+        city: formData.city,
+        country: formData.country,
+      });
+
+      if (role === 'candidate') {
+        let extractedText = '';
+        if (file && file.type.startsWith('text/')) {
+          extractedText = (await file.text()).slice(0, 15000);
+        }
+        await upsertCandidateProfile(user.uid, {
+          displayName,
+          jobTitle: formData.job,
+          city: formData.city,
+          country: formData.country,
+          experienceYears: 1,
+          skills: [],
+          cvFileName: file?.name || '',
+          cvSummary: extractedText,
+          openToWork: true,
+        });
+        if (file) {
+          await addUserDocument(user.uid, {
+            name: file.name,
+            docType: 'cv',
+            mimeType: file.type || 'application/pdf',
+            sizeBytes: file.size,
+            contentText: extractedText,
+          });
+        }
+        addToast('Profil candidat créé avec succès !', 'success');
+        navigate('/candidates');
+      } else {
+        await upsertCompany(user.uid, {
+          name: formData.companyName.trim(),
+          sector: 'Restauration & Hôtellerie',
+          city: formData.city,
+          country: formData.country,
+        });
+        addToast('Compte recruteur créé avec succès !', 'success');
+        navigate('/companies');
+      }
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      const msg =
+        code === 'auth/email-already-in-use'
+          ? 'Cette adresse email est déjà utilisée.'
+          : code === 'auth/operation-not-allowed'
+          ? "L'inscription par email/mot de passe doit être activée dans Firebase Console, ou utilisez Continuer avec Google."
+          : err instanceof Error
+          ? err.message
+          : 'Erreur lors de la création du compte.';
+      addToast(msg, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
     <div className="min-h-screen bg-dark-50 dark:bg-dark-900 pt-24 pb-12 flex items-center justify-center">
       <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-6xl">
         <div className="bg-white dark:bg-dark-800 rounded-2xl shadow-xl overflow-hidden border border-dark-100 dark:border-dark-700 flex flex-col lg:flex-row">
-          
-          {/* Left Column: Form */}
-          <div className="w-full lg:w-3/5 p-8 md:p-12">
-            <div className="mb-8">
-              <h1 className="text-3xl font-bold text-dark-900 dark:text-white mb-2">Créez votre profil</h1>
-              <p className="text-dark-600 dark:text-dark-300">Rejoignez des milliers de professionnels de la restauration.</p>
+          <div className="w-full lg:w-3/5 p-8 md:p-10">
+            <div className="mb-6">
+              <h1 className="text-3xl font-bold text-dark-900 dark:text-white mb-2">Créez votre compte</h1>
+              <p className="text-dark-600 dark:text-dark-300 text-sm">
+                Inscription gratuite pour les candidats. Accès immédiat aux offres et candidatures au Maroc.
+              </p>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="grid grid-cols-2 gap-3 mb-6">
+              {([
+                { id: 'candidate', label: 'Je suis Candidat' },
+                { id: 'recruiter', label: 'Je suis Recruteur' },
+              ] as const).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setRole(item.id)}
+                  className={`py-2.5 px-4 rounded-xl text-sm font-semibold border transition-colors cursor-pointer ${
+                    role === item.id
+                      ? 'bg-primary-500 text-white border-primary-500 shadow-sm'
+                      : 'bg-dark-50 dark:bg-dark-900 text-dark-700 dark:text-dark-300 border-dark-200 dark:border-dark-700'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleGoogleSignUp}
+              disabled={isSubmitting}
+              className="w-full py-2.5 px-4 border border-dark-200 dark:border-dark-700 bg-white dark:bg-dark-900 hover:bg-dark-50 dark:hover:bg-dark-700 text-dark-900 dark:text-white font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors cursor-pointer mb-5"
+            >
+              <Chrome className="w-5 h-5 text-primary-500" />
+              S'inscrire rapidement avec Google
+            </button>
+
+            <form onSubmit={handleSubmit} className="space-y-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-2">Prénom</label>
+                  <label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-1.5">Prénom</label>
                   <div className="relative">
                     <User className="absolute left-3 top-3 w-5 h-5 text-dark-400" />
-                    <input 
-                      type="text" 
-                      name="firstName"
+                    <input
+                      type="text"
                       value={formData.firstName}
-                      onChange={handleChange}
-                      onBlur={(e) => validateField('firstName', e.target.value)}
-                      className={`w-full pl-10 pr-4 py-2.5 bg-dark-50 dark:bg-dark-900 border ${errors.firstName ? 'border-red-500 focus:border-red-500' : 'border-dark-200 dark:border-dark-700 focus:border-primary-500'} rounded-md focus:outline-none text-dark-900 dark:text-white`} 
-                      placeholder="Youssef" 
+                      onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
+                      className={`w-full pl-10 pr-4 py-2.5 bg-dark-50 dark:bg-dark-900 border ${errors.firstName ? 'border-red-500' : 'border-dark-200 dark:border-dark-700'} rounded-md text-dark-900 dark:text-white focus:outline-none focus:border-primary-500`}
+                      placeholder="Youssef"
                     />
                   </div>
                   {errors.firstName && <p className="text-red-500 text-xs mt-1">{errors.firstName}</p>}
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-2">Nom</label>
+                  <label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-1.5">Nom</label>
                   <div className="relative">
                     <User className="absolute left-3 top-3 w-5 h-5 text-dark-400" />
-                    <input 
-                      type="text" 
-                      name="lastName"
+                    <input
+                      type="text"
                       value={formData.lastName}
-                      onChange={handleChange}
-                      onBlur={(e) => validateField('lastName', e.target.value)}
-                      className={`w-full pl-10 pr-4 py-2.5 bg-dark-50 dark:bg-dark-900 border ${errors.lastName ? 'border-red-500 focus:border-red-500' : 'border-dark-200 dark:border-dark-700 focus:border-primary-500'} rounded-md focus:outline-none text-dark-900 dark:text-white`} 
-                      placeholder="Amrani" 
+                      onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
+                      className={`w-full pl-10 pr-4 py-2.5 bg-dark-50 dark:bg-dark-900 border ${errors.lastName ? 'border-red-500' : 'border-dark-200 dark:border-dark-700'} rounded-md text-dark-900 dark:text-white focus:outline-none focus:border-primary-500`}
+                      placeholder="Amrani"
                     />
                   </div>
                   {errors.lastName && <p className="text-red-500 text-xs mt-1">{errors.lastName}</p>}
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-2">Email</label>
+                  <label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-1.5">Email</label>
                   <div className="relative">
                     <Mail className="absolute left-3 top-3 w-5 h-5 text-dark-400" />
-                    <input 
-                      type="email" 
-                      name="email"
+                    <input
+                      type="email"
                       value={formData.email}
-                      onChange={handleChange}
-                      onBlur={(e) => validateField('email', e.target.value)}
-                      className={`w-full pl-10 pr-4 py-2.5 bg-dark-50 dark:bg-dark-900 border ${errors.email ? 'border-red-500 focus:border-red-500' : 'border-dark-200 dark:border-dark-700 focus:border-primary-500'} rounded-md focus:outline-none text-dark-900 dark:text-white`} 
-                      placeholder="youssef@example.com" 
+                      onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                      className={`w-full pl-10 pr-4 py-2.5 bg-dark-50 dark:bg-dark-900 border ${errors.email ? 'border-red-500' : 'border-dark-200 dark:border-dark-700'} rounded-md text-dark-900 dark:text-white focus:outline-none focus:border-primary-500`}
+                      placeholder="nom@exemple.ma"
                     />
                   </div>
                   {errors.email && <p className="text-red-500 text-xs mt-1">{errors.email}</p>}
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-2">Mot de passe</label>
+                  <label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-1.5">Mot de passe</label>
                   <div className="relative">
                     <Lock className="absolute left-3 top-3 w-5 h-5 text-dark-400" />
-                    <input 
-                      type="password" 
-                      name="password"
+                    <input
+                      type="password"
                       value={formData.password}
-                      onChange={handleChange}
-                      onBlur={(e) => validateField('password', e.target.value)}
-                      className={`w-full pl-10 pr-4 py-2.5 bg-dark-50 dark:bg-dark-900 border ${errors.password ? 'border-red-500 focus:border-red-500' : 'border-dark-200 dark:border-dark-700 focus:border-primary-500'} rounded-md focus:outline-none text-dark-900 dark:text-white`} 
-                      placeholder="••••••••" 
+                      onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                      className={`w-full pl-10 pr-4 py-2.5 bg-dark-50 dark:bg-dark-900 border ${errors.password ? 'border-red-500' : 'border-dark-200 dark:border-dark-700'} rounded-md text-dark-900 dark:text-white focus:outline-none focus:border-primary-500`}
+                      placeholder="8 caractères minimum"
                     />
                   </div>
                   {errors.password && <p className="text-red-500 text-xs mt-1">{errors.password}</p>}
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div>
-                  <label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-2">Poste recherché</label>
-                  <div className="relative">
-                    <Briefcase className="absolute left-3 top-3 w-5 h-5 text-dark-400" />
-                    <select 
-                      name="job"
-                      value={formData.job}
-                      onChange={handleChange}
-                      onBlur={(e) => validateField('job', e.target.value)}
-                      className={`w-full pl-10 pr-4 py-2.5 bg-dark-50 dark:bg-dark-900 border ${errors.job ? 'border-red-500 focus:border-red-500' : 'border-dark-200 dark:border-dark-700 focus:border-primary-500'} rounded-md focus:outline-none text-dark-900 dark:text-white appearance-none cursor-pointer`}
-                    >
-                      <option value="">Sélectionner un métier</option>
-                      <option value="serveur">Serveur / Serveuse</option>
-                      <option value="chef">Chef Cuisinier</option>
-                      <option value="barista">Barista</option>
-                      <option value="manager">Manager Restaurant</option>
-                      <option value="reception">Réceptionniste</option>
-                      <option value="patissier">Pâtissier</option>
-                    </select>
-                  </div>
-                  {errors.job && <p className="text-red-500 text-xs mt-1">{errors.job}</p>}
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-2">Ville</label>
-                  <div className="relative">
-                    <MapPin className="absolute left-3 top-3 w-5 h-5 text-dark-400" />
-                    <input 
-                      type="text" 
-                      name="city"
-                      value={formData.city}
-                      onChange={handleChange}
-                      onBlur={(e) => validateField('city', e.target.value)}
-                      className={`w-full pl-10 pr-4 py-2.5 bg-dark-50 dark:bg-dark-900 border ${errors.city ? 'border-red-500 focus:border-red-500' : 'border-dark-200 dark:border-dark-700 focus:border-primary-500'} rounded-md focus:outline-none text-dark-900 dark:text-white`} 
-                      placeholder="Ex: Casablanca" 
-                    />
-                  </div>
-                  {errors.city && <p className="text-red-500 text-xs mt-1">{errors.city}</p>}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-2">Votre CV (Optionnel, mais recommandé)</label>
-                <div 
-                  onDragOver={handleDragOver}
-                  onDragLeave={handleDragLeave}
-                  onDrop={handleDrop}
-                  className={`border-2 border-dashed rounded-xl p-8 flex flex-col items-center justify-center text-center transition-colors cursor-pointer ${
-                    isDragOver ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/10' : 'border-dark-200 dark:border-dark-700 bg-dark-50 dark:bg-dark-900 hover:bg-dark-100 dark:hover:bg-dark-800'
-                  }`}
-                >
-                  {file ? (
-                    <div className="flex flex-col items-center gap-2 text-primary-600 dark:text-primary-400">
-                      <FileText className="w-10 h-10" />
-                      <span className="font-semibold text-sm">{file.name}</span>
-                      <button type="button" onClick={() => setFile(null)} className="text-xs text-dark-500 hover:text-dark-900 dark:hover:text-white underline mt-1">Changer de fichier</button>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {role === 'candidate' ? (
+                  <div>
+                    <label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-1.5">Poste visé</label>
+                    <div className="relative">
+                      <Briefcase className="absolute left-3 top-3 w-4 h-4 text-dark-400" />
+                      <select
+                        value={formData.job}
+                        onChange={(e) => setFormData({ ...formData, job: e.target.value })}
+                        className="w-full pl-9 pr-4 py-2.5 bg-dark-50 dark:bg-dark-900 border border-dark-200 dark:border-dark-700 rounded-md text-sm text-dark-900 dark:text-white"
+                      >
+                        <option value="Serveur / Serveuse">Serveur / Serveuse</option>
+                        <option value="Chef Cuisinier">Chef Cuisinier</option>
+                        <option value="Chef de Partie">Chef de Partie</option>
+                        <option value="Barista">Barista</option>
+                        <option value="Manager Restaurant">Manager Restaurant</option>
+                        <option value="Réceptionniste">Réceptionniste</option>
+                        <option value="Pâtissier">Pâtissier</option>
+                      </select>
                     </div>
-                  ) : (
-                    <>
-                      <div className="w-12 h-12 bg-white dark:bg-dark-800 rounded-full flex items-center justify-center shadow-sm mb-4">
-                        <Upload className="w-6 h-6 text-dark-400" />
-                      </div>
-                      <p className="text-sm font-medium text-dark-900 dark:text-white mb-1">
-                        Glissez votre CV ici ou <span className="text-primary-500">parcourez</span>
-                      </p>
-                      <p className="text-xs text-dark-500 dark:text-dark-400">PDF, DOC ou DOCX (Max 5MB)</p>
-                    </>
-                  )}
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-1.5">Établissement</label>
+                    <div className="relative">
+                      <Building2 className="absolute left-3 top-3 w-4 h-4 text-dark-400" />
+                      <input
+                        type="text"
+                        value={formData.companyName}
+                        onChange={(e) => setFormData({ ...formData, companyName: e.target.value })}
+                        placeholder="Ex: Café de France"
+                        className={`w-full pl-9 pr-4 py-2.5 bg-dark-50 dark:bg-dark-900 border ${errors.companyName ? 'border-red-500' : 'border-dark-200 dark:border-dark-700'} rounded-md text-sm text-dark-900 dark:text-white`}
+                      />
+                    </div>
+                    {errors.companyName && <p className="text-red-500 text-xs mt-1">{errors.companyName}</p>}
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-1.5">Ville</label>
+                  <div className="relative">
+                    <MapPin className="absolute left-3 top-3 w-4 h-4 text-dark-400" />
+                    <input
+                      list="morocco-cities-list"
+                      type="text"
+                      value={formData.city}
+                      onChange={(e) => setFormData({ ...formData, city: e.target.value })}
+                      className="w-full pl-9 pr-4 py-2.5 bg-dark-50 dark:bg-dark-900 border border-dark-200 dark:border-dark-700 rounded-md text-sm text-dark-900 dark:text-white"
+                      placeholder="Casablanca"
+                    />
+                    <datalist id="morocco-cities-list">
+                      {MOROCCO_CITIES.map((c) => (
+                        <option key={c.name} value={c.name} />
+                      ))}
+                    </datalist>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-1.5">Pays</label>
+                  <select
+                    value={formData.country}
+                    onChange={(e) => setFormData({ ...formData, country: e.target.value })}
+                    className="w-full px-3 py-2.5 bg-dark-50 dark:bg-dark-900 border border-dark-200 dark:border-dark-700 rounded-md text-sm text-dark-900 dark:text-white"
+                  >
+                    {SUPPORTED_COUNTRIES.map((country) => (
+                      <option key={country} value={country}>
+                        {country}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
-              <div className="pt-4">
-                <button type="submit" className="w-full bg-primary-500 hover:bg-primary-600 text-white font-semibold py-3 rounded-md transition-all shadow-md">
-                  Créer mon profil
-                </button>
-                <p className="text-center text-sm text-dark-500 dark:text-dark-400 mt-4">
-                  Vous avez déjà un compte ? <Link to="/login" className="text-primary-500 hover:text-primary-600 font-semibold">Connectez-vous</Link>
-                </p>
-              </div>
+              {role === 'candidate' && (
+                <div>
+                  <label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-1.5">
+                    Votre CV (PDF, DOC, DOCX ou TXT)
+                  </label>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".pdf,.doc,.docx,.txt"
+                    className="hidden"
+                    onChange={(e) => handleFilePick(e.target.files?.[0] || null)}
+                  />
+                  <div
+                    onClick={() => fileInputRef.current?.click()}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDragOver(true);
+                    }}
+                    onDragLeave={() => setIsDragOver(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setIsDragOver(false);
+                      handleFilePick(e.dataTransfer.files?.[0] || null);
+                    }}
+                    className={`border-2 border-dashed rounded-xl p-6 flex flex-col items-center justify-center text-center transition-colors cursor-pointer ${
+                      isDragOver
+                        ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/10'
+                        : 'border-dark-200 dark:border-dark-700 bg-dark-50 dark:bg-dark-900 hover:bg-dark-100 dark:hover:bg-dark-800'
+                    }`}
+                  >
+                    {file ? (
+                      <div className="flex flex-col items-center gap-1.5 text-primary-600 dark:text-primary-400">
+                        <FileText className="w-8 h-8" />
+                        <span className="font-semibold text-sm">{file.name}</span>
+                        <span className="text-xs text-dark-500">{(file.size / 1024).toFixed(0)} Ko</span>
+                      </div>
+                    ) : (
+                      <>
+                        <Upload className="w-6 h-6 text-dark-400 mb-2" />
+                        <p className="text-sm font-medium text-dark-900 dark:text-white">
+                          Glissez votre CV ici ou <span className="text-primary-500">parcourez</span>
+                        </p>
+                        <p className="text-xs text-dark-500">Max 5 Mo</p>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="w-full bg-primary-500 hover:bg-primary-600 disabled:opacity-50 text-white font-semibold py-3 rounded-md transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {isSubmitting && <Loader2 className="w-5 h-5 animate-spin" />}
+                Créer mon compte {role === 'candidate' ? 'Candidat' : 'Recruteur'}
+              </button>
+
+              <p className="text-center text-sm text-dark-500 dark:text-dark-400">
+                Vous avez déjà un compte ?{' '}
+                <Link to="/login" className="text-primary-500 hover:underline font-semibold">
+                  Connectez-vous
+                </Link>
+              </p>
             </form>
           </div>
 
-          {/* Right Column: AI Benefits */}
           <div className="w-full lg:w-2/5 p-8 md:p-12 bg-dark-900 relative overflow-hidden flex flex-col justify-center text-white">
             <div className="absolute top-0 right-0 w-64 h-64 bg-primary-500/20 rounded-full -mr-20 -mt-20 blur-3xl" />
-            <div className="absolute bottom-0 left-0 w-48 h-48 bg-blue-500/10 rounded-full -ml-10 -mb-10 blur-3xl" />
-            
             <div className="relative z-10">
-              <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-primary-500/20 text-primary-400 font-semibold text-xs uppercase tracking-wider mb-8 border border-primary-500/30">
-                <Sparkles className="w-4 h-4" /> Mode IA Intégré
+              <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-primary-500/20 text-primary-400 font-semibold text-xs uppercase tracking-wider mb-6 border border-primary-500/30">
+                <Sparkles className="w-4 h-4" /> Plateforme Sécurisée
               </div>
-              
-              <h2 className="text-3xl font-bold mb-6">Démarquez-vous avec notre Intelligence Artificielle</h2>
-              
-              <div className="space-y-6">
+              <h2 className="text-3xl font-bold mb-6">Recrutement CHR au Maroc & à l'international</h2>
+              <div className="space-y-5">
                 {[
-                  { title: "Optimisation de CV", desc: "Notre IA analyse votre fichier et vous suggère des améliorations pour retenir l'attention des chefs d'établissement." },
-                  { title: "Lettre de motivation instantanée", desc: "Générez des lettres parfaitement adaptées à chaque offre en un clic." },
-                  { title: "Matching intelligent", desc: "Recevez les offres qui correspondent exactement à votre profil, vos horaires et vos prétentions salariales." }
+                  {
+                    title: 'Sauvegarde persistante Firebase',
+                    desc: 'Retrouvez vos candidatures, favoris, documents et alertes à tout moment après reconnexion.',
+                  },
+                  {
+                    title: 'Outils IA Gemini intégrés',
+                    desc: 'Améliorez votre CV ou générez des lettres de motivation et offres d’emploi en français.',
+                  },
+                  {
+                    title: 'Suivi en temps réel',
+                    desc: 'Chaque étape du recrutement est tracée entre le candidat et l’établissement.',
+                  },
                 ].map((feature, i) => (
-                  <motion.div 
+                  <motion.div
                     initial={{ opacity: 0, x: 20 }}
                     animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: 0.2 + (i * 0.1) }}
-                    key={i} 
-                    className="flex gap-4"
+                    transition={{ delay: 0.1 + i * 0.1 }}
+                    key={feature.title}
+                    className="flex gap-3"
                   >
-                    <div className="w-8 h-8 rounded-full bg-primary-500/20 border border-primary-500/30 flex items-center justify-center shrink-0 mt-1">
-                      <CheckCircle2 className="w-4 h-4 text-primary-400" />
-                    </div>
+                    <CheckCircle2 className="w-5 h-5 text-primary-400 shrink-0 mt-0.5" />
                     <div>
-                      <h3 className="font-semibold text-white mb-1">{feature.title}</h3>
-                      <p className="text-dark-300 text-sm leading-relaxed">{feature.desc}</p>
+                      <h3 className="font-semibold text-white text-sm mb-1">{feature.title}</h3>
+                      <p className="text-dark-300 text-xs leading-relaxed">{feature.desc}</p>
                     </div>
                   </motion.div>
                 ))}
               </div>
-
             </div>
           </div>
-
         </div>
       </div>
     </div>
